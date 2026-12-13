@@ -3,7 +3,7 @@
 name: tricord-${TRICORD_ENVIRONMENT:?Set staging or production}
 services:
   proxy:
-    image: nginx:1.31.8-alpine@sha256:785835ea65db4bba6f021acc0f3be91b0fef76a53fe41f8588c6698d2aed0606
+    image: nginx:1.31.11-alpine@sha256:05bbdd396baa23e1a0d84ea5d8794b5fc2ff3f1039570159041fd859d7fec96e
     restart: unless-stopped
     ports: ['80:80/tcp']
     volumes:
