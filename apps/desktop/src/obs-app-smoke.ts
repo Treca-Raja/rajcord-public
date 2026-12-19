@@ -21,12 +21,12 @@ export function showDesktopViewer(win: BrowserWindow) {
 
 export async function nativeScreenSmoke(win: BrowserWindow, origin: string) {
   const token = process.env.RAJCORD_TEST_SESSION;
-  assert.match(token ?? '', /^[0-9a-f]{64}$/);
+  assert.ok(token && /^[0-9a-f]{64}$/.test(token), 'Invalid desktop smoke session token.');
   delete process.env.RAJCORD_TEST_SESSION;
   await session.defaultSession.cookies.set({
     url: origin,
     name: 'tricord_session',
-    value: token!,
+    value: token,
     httpOnly: true,
   });
   await win.loadURL(origin);
@@ -77,7 +77,7 @@ export async function nativeScreenSmoke(win: BrowserWindow, origin: string) {
     wait(
       () =>
         js(
-          `(()=>{const s=document.querySelector('select[aria-label="${label}"]');const o=s && ${value ? 'Array.from(s.options).find(o=>o.value===' + JSON.stringify(value) + ')' : 's.options[1]'};if(!o || o.disabled)return false;s.value=o.value;s.dispatchEvent(new Event('change',{bubbles:true}));return true})()`,
+          `(()=>{const label=${JSON.stringify(label)};const value=${JSON.stringify(value ?? '')};const s=Array.from(document.querySelectorAll('select[aria-label]')).find(select=>select.getAttribute('aria-label')===label);const o=s && (value ? Array.from(s.options).find(option=>option.value===value) : s.options[1]);if(!o || o.disabled)return false;s.value=o.value;s.dispatchEvent(new Event('change',{bubbles:true}));return true})()`,
         ),
       label,
     );

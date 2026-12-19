@@ -8,9 +8,22 @@ allowBuilds:
   esbuild: true
 
 overrides:
-  'app-builder-lib@26.18.0>minimatch': '11.0.9' # Remove after Electron Builder adopts minimatch 11.
-  '@electron/universal@2.0.3>minimatch': '11.0.9' # Remove after Electron Universal adopts minimatch 11.
-  '@fastify/static@10>glob': '14.0.2' # Patch glob cancellation and its minimatch amplification dependency.
+  'app-builder-lib@26.18.0>minimatch': '11.0.10' # Remove after Electron Builder adopts minimatch 11.
+  '@electron/universal@2.0.3>minimatch': '11.0.10' # Remove after Electron Universal adopts minimatch 11.
+  'app-builder-lib@26.18.0>@electron/asar': '4.3.4'
+  '@electron/universal@2.0.3>@electron/asar': '4.3.4'
+  '@electron/asar@4.3.4>glob': '14.0.9'
+  'app-builder-lib@26.18.0>electron-builder-squirrel-windows': '-' # The Windows installer uses NSIS.
+  '@fastify/static@10>glob': '14.0.9'
+  'minimatch@>=11.0.6 <11.0.10': '11.0.10'
+  'socket.io@4.8>engine.io': '6.6.13'
+  'cross-spawn@>=7.0.0 <7.1.1': '7.1.1'
+  'wait-on@9>joi': '18.3.2'
+  'semver@<5.7.3': '5.7.3'
+  'semver@>=6.0.0 <6.3.2': '6.3.2'
+  'semver@>=7.0.0 <7.8.6': '7.8.6'
+  'app-builder-lib@26.18.0>tar': '8.0.2' # Uses the file-based API retained in tar 8.
+  '@electron/rebuild@4.2.1>node-gyp': '13.2.0' # node-gyp 12 uses the removed streaming extract API.
   'electron-updater@6.8.11>js-yaml': '4.3.2' # Patch YAML parser advisories without changing updater APIs.
   'drizzle-kit@0.31.11>@esbuild-kit/esm-loader': '-'
   'ws@>=8 <8.23.0': '8.23.0' # Bound automatic Pong memory in the Socket.IO dependency tree.

@@ -1,9 +1,10 @@
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import { expect, it } from 'vitest';
 
 const require = createRequire(new URL('../apps/desktop/package.json', import.meta.url));
@@ -43,6 +44,71 @@ it('keeps minimatch versions affected by GHSA-g3hv-75wg-m249 out of the workspac
   );
 
   expect(affected).toEqual([]);
+});
+
+it('supports Electron Builder file archives with the patched tar release', async () => {
+  const { create, extract } = libRequire('tar') as {
+    create: (
+      options: { cwd: string; file: string; gzip: boolean; portable: boolean; prefix: string },
+      files: string[],
+    ) => Promise<void>;
+    extract: (options: { cwd: string; file: string; strip: number }) => Promise<void>;
+  };
+  const fixture = mkdtempSync(path.join(tmpdir(), 'rajcord-archive-test-'));
+  try {
+    const file = path.join(fixture, 'bundle.tar.gz');
+    const destination = path.join(fixture, 'unpacked');
+    mkdirSync(destination);
+    writeFileSync(path.join(fixture, 'version.txt'), 'Rajcord fixture');
+    await create({ cwd: fixture, file, gzip: true, portable: true, prefix: 'bundle' }, [
+      'version.txt',
+    ]);
+    await extract({ cwd: destination, file, strip: 1 });
+    expect(readFileSync(path.join(destination, 'version.txt'), 'utf8')).toBe('Rajcord fixture');
+  } finally {
+    rmSync(fixture, { recursive: true, force: true });
+  }
+});
+
+it('writes streaming ASAR archives that the desktop audit can read', async () => {
+  const asarPath = pathToFileURL(libRequire.resolve('@electron/asar')).href;
+  const { createPackageFromStreams } = await import(asarPath);
+  const { listPackage, extractFile } = libRequire('@electron/asar') as {
+    listPackage: (archive: string) => string[];
+    extractFile: (archive: string, filename: string) => Buffer;
+  };
+  const fixture = mkdtempSync(path.join(tmpdir(), 'rajcord-asar-test-'));
+  const file = (name: string, data: string, unpacked = false) => ({
+    path: name,
+    type: 'file',
+    unpacked,
+    stat: { mode: 0o644, size: Buffer.byteLength(data) },
+    streamGenerator: () => Readable.from([Buffer.from(data)]),
+  });
+  try {
+    const archive = path.join(fixture, 'app.asar');
+    const manifest = '{"main":"dist/main.js"}';
+    const entrypoint = 'console.log("fixture");';
+    const helper = 'Write-Output "fixture"';
+    await createPackageFromStreams(archive, [
+      { path: 'dist', type: 'directory', unpacked: false },
+      file('package.json', manifest),
+      file('dist/main.js', entrypoint),
+      file('dist/duplicate.js', entrypoint),
+      file('dist/window-audio-process.ps1', helper, true),
+    ]);
+    expect(listPackage(archive).map((name) => name.split(path.sep).join('/'))).toContain(
+      '/dist/window-audio-process.ps1',
+    );
+    expect(extractFile(archive, 'package.json').toString()).toBe(manifest);
+    expect(extractFile(archive, path.join('dist', 'main.js')).toString()).toBe(entrypoint);
+    expect(extractFile(archive, path.join('dist', 'duplicate.js')).toString()).toBe(entrypoint);
+    expect(
+      readFileSync(path.join(archive + '.unpacked', 'dist', 'window-audio-process.ps1'), 'utf8'),
+    ).toBe(helper);
+  } finally {
+    rmSync(fixture, { recursive: true, force: true });
+  }
 });
 
 it.each([

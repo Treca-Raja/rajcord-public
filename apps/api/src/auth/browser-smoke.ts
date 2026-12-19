@@ -93,7 +93,9 @@ const pending = new Map<
     timer: ReturnType<typeof setTimeout>;
   }
 >();
-const cdpEvents = new Map<string, (params: unknown) => void>();
+type BrowserEvent =
+  'Fetch.requestPaused' | 'Network.requestWillBeSent' | 'Network.webSocketFrameReceived';
+const cdpEvents = new Map<BrowserEvent, (params: unknown) => void>();
 let sequence = 0;
 async function call<T = Record<string, unknown>>(
   method: string,
@@ -243,7 +245,15 @@ try {
       error?: { message: string };
     };
     if (message.method) {
-      cdpEvents.get(message.method)?.(message.params);
+      switch (message.method) {
+        case 'Fetch.requestPaused':
+        case 'Network.requestWillBeSent':
+        case 'Network.webSocketFrameReceived': {
+          const listener = cdpEvents.get(message.method);
+          listener?.(message.params);
+          break;
+        }
+      }
       return;
     }
     const request = pending.get(message.id);
