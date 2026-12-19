@@ -115,6 +115,7 @@ it.each([
   'dist/server-url.test.js',
   'dist/smoke.js',
   'dist/external-links-smoke.js',
+  'dist/obs-options-smoke.js',
   'dist/screen-picker-smoke.js',
   'dist/native-capture-smoke.js',
   'dist/capture-authority-smoke.js',

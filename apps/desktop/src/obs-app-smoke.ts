@@ -28,7 +28,8 @@ function setRendererSelectOption(this: Document, label: string, value: string) {
     (value
       ? Array.from(select.options).find((choice) => choice.value === value)
       : select.options[1]);
-  if (!select || !option || option.disabled) return false;
+  if (!select || select.matches(':disabled') || !option || option.matches(':disabled'))
+    return false;
   select.value = option.value;
   select.dispatchEvent(new Event('change', { bubbles: true }));
   return true;
