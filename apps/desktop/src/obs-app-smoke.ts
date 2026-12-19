@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
-import { BrowserWindow, desktopCapturer, screen, session } from 'electron';
+import { BrowserWindow, desktopCapturer, screen, session, type WebContents } from 'electron';
 import { screenPickerUrl } from './screen-picker.js';
 
 export function showDesktopViewer(win: BrowserWindow) {
@@ -17,6 +17,45 @@ export function showDesktopViewer(win: BrowserWindow) {
   }
   if (position !== 'background') win.show();
   console.log('RAJCORD_DESKTOP_VIEWER_READY');
+}
+
+function setRendererSelectOption(this: Document, label: string, value: string) {
+  const select = Array.from(this.querySelectorAll<HTMLSelectElement>('select[aria-label]')).find(
+    (candidate) => candidate.getAttribute('aria-label') === label,
+  );
+  const option =
+    select &&
+    (value
+      ? Array.from(select.options).find((choice) => choice.value === value)
+      : select.options[1]);
+  if (!select || !option || option.disabled) return false;
+  select.value = option.value;
+  select.dispatchEvent(new Event('change', { bubbles: true }));
+  return true;
+}
+
+export async function chooseSmokeOption(contents: WebContents, label: string, value = '') {
+  const debuggerSession = contents.debugger;
+  debuggerSession.attach();
+  try {
+    const {
+      result: { objectId },
+    } = (await debuggerSession.sendCommand('Runtime.evaluate', {
+      expression: 'document',
+    })) as { result: { objectId?: string } };
+    assert.ok(objectId, 'Smoke-test document is unavailable.');
+    const result = (await debuggerSession.sendCommand('Runtime.callFunctionOn', {
+      objectId,
+      functionDeclaration: setRendererSelectOption.toString(),
+      arguments: [{ value: label }, { value }],
+      returnByValue: true,
+      userGesture: true,
+    })) as { result: { value?: boolean }; exceptionDetails?: unknown };
+    assert.ok(!result.exceptionDetails, 'Could not set the smoke-test option.');
+    return result.result.value === true;
+  } finally {
+    if (debuggerSession.isAttached()) debuggerSession.detach();
+  }
 }
 
 export async function nativeScreenSmoke(win: BrowserWindow, origin: string) {
@@ -74,13 +113,7 @@ export async function nativeScreenSmoke(win: BrowserWindow, origin: string) {
       label,
     );
   const choose = (label: string, value?: string) =>
-    wait(
-      () =>
-        js(
-          `(()=>{const label=${JSON.stringify(label)};const value=${JSON.stringify(value ?? '')};const s=Array.from(document.querySelectorAll('select[aria-label]')).find(select=>select.getAttribute('aria-label')===label);const o=s && (value ? Array.from(s.options).find(option=>option.value===value) : s.options[1]);if(!o || o.disabled)return false;s.value=o.value;s.dispatchEvent(new Event('change',{bubbles:true}));return true})()`,
-        ),
-      label,
-    );
+    wait(() => chooseSmokeOption(win.webContents, label, value), label);
   win.show();
   await wait(() => js("!!document.querySelector('.profile-settings')"), 'Sign in');
   await js("document.querySelector('.profile-settings').click()");
