@@ -93,7 +93,10 @@ const pending = new Map<
     timer: ReturnType<typeof setTimeout>;
   }
 >();
-const cdpEvents = new Map<string, (params: unknown) => void>();
+type BrowserEventListener = (params: unknown) => void;
+let onFetchPaused: BrowserEventListener | undefined;
+let onNetworkRequest: BrowserEventListener | undefined;
+let onWebSocketFrame: BrowserEventListener | undefined;
 let sequence = 0;
 async function call<T = Record<string, unknown>>(
   method: string,
@@ -243,7 +246,17 @@ try {
       error?: { message: string };
     };
     if (message.method) {
-      cdpEvents.get(message.method)?.(message.params);
+      switch (message.method) {
+        case 'Fetch.requestPaused':
+          onFetchPaused?.(message.params);
+          break;
+        case 'Network.requestWillBeSent':
+          onNetworkRequest?.(message.params);
+          break;
+        case 'Network.webSocketFrameReceived':
+          onWebSocketFrame?.(message.params);
+          break;
+      }
       return;
     }
     const request = pending.get(message.id);
@@ -724,7 +737,7 @@ try {
     `document.querySelector('${timelineMessage} .chat-message-information')?.textContent.includes('Pinned')`,
   );
   let pausedPinsRequest: string | undefined;
-  cdpEvents.set('Fetch.requestPaused', (value) => {
+  onFetchPaused = (value) => {
     if (
       value &&
       typeof value === 'object' &&
@@ -732,7 +745,7 @@ try {
       typeof value.requestId === 'string'
     )
       pausedPinsRequest = value.requestId;
-  });
+  };
   await call('Fetch.enable', {
     patterns: [
       {
@@ -778,7 +791,7 @@ try {
   );
   await call('Fetch.continueRequest', { requestId: pausedPinsRequest });
   await call('Fetch.disable');
-  cdpEvents.delete('Fetch.requestPaused');
+  onFetchPaused = undefined;
   await wait(`!!document.querySelector('.chat-feature-panel [data-message-id="${rootMessage}"]')`);
   assert.equal(
     await js("document.querySelector('.chat-feature-panel h2').textContent"),
@@ -920,10 +933,10 @@ try {
   await messageAction(rootMessage, 'Reply');
   await wait("!!document.querySelector('.reply-target')");
   let heldRestoration: string | undefined;
-  cdpEvents.set('Fetch.requestPaused', (value) => {
+  onFetchPaused = (value) => {
     if (value && typeof value === 'object' && 'requestId' in value)
       heldRestoration = String(value.requestId);
-  });
+  };
   await call('Fetch.enable', { patterns: [{ urlPattern: rootLookup, requestStage: 'Request' }] });
   await revisitChannel();
   await waitCondition(async () => heldRestoration !== undefined, 'reply restoration held');
@@ -933,7 +946,7 @@ try {
   );
   await call('Fetch.continueRequest', { requestId: heldRestoration });
   await call('Fetch.disable');
-  cdpEvents.delete('Fetch.requestPaused');
+  onFetchPaused = undefined;
   await new Promise((resolve) => setTimeout(resolve, 300));
   assert.equal(
     await js(
@@ -956,7 +969,7 @@ try {
   // A transient lookup failure keeps the target, pauses sending and recovers through Retry.
   await messageAction(rootMessage, 'Reply');
   await writeDraft('Keep this draft');
-  cdpEvents.set('Fetch.requestPaused', (value) => {
+  onFetchPaused = (value) => {
     if (value && typeof value === 'object' && 'requestId' in value)
       void call('Fetch.fulfillRequest', {
         requestId: String(value.requestId),
@@ -964,7 +977,7 @@ try {
         responseHeaders: [{ name: 'Content-Type', value: 'application/json' }],
         body: Buffer.from(JSON.stringify({ error: 'Temporarily unavailable' })).toString('base64'),
       });
-  });
+  };
   await call('Fetch.enable', { patterns: [{ urlPattern: rootLookup, requestStage: 'Request' }] });
   await revisitChannel();
   await wait("!!document.querySelector('.reply-target.form-error')");
@@ -978,7 +991,7 @@ try {
     'Sending must pause while the reply target is unresolved',
   );
   await call('Fetch.disable');
-  cdpEvents.delete('Fetch.requestPaused');
+  onFetchPaused = undefined;
   await js(
     "[...document.querySelectorAll('.reply-target.form-error button')].find(button=>button.textContent.trim()==='Retry').click()",
   );
@@ -1398,7 +1411,7 @@ try {
     '47494638396101000100800000000000ffffff21ff0b4e45545343415045322e30030100000021f904000a0000002c000000000100010000020244010021f904000a0000002c00000000010001000002024c01003b',
     'hex',
   );
-  cdpEvents.set('Fetch.requestPaused', (value) => {
+  onFetchPaused = (value) => {
     if (
       !value ||
       typeof value !== 'object' ||
@@ -1463,7 +1476,7 @@ try {
     ).catch((error: Error) => {
       mediaFailure = error;
     });
-  });
+  };
   await call('Fetch.enable', {
     patterns: [
       { urlPattern: 'https://api.giphy.com/*', requestStage: 'Request' },
@@ -1603,7 +1616,7 @@ try {
   );
   assert.equal(await js(`!!document.querySelector('.message-body a[href="${mediaUrl}"]')`), true);
   await call('Fetch.disable');
-  cdpEvents.delete('Fetch.requestPaused');
+  onFetchPaused = undefined;
   await call('Emulation.setEmulatedMedia', { features: [] });
   await js(
     "(()=>{const area=document.querySelector('.message-scroll');area.scrollTop=area.scrollHeight})()",
@@ -1713,7 +1726,7 @@ try {
     )
   ).rows[0];
   let automaticJoins = 0;
-  cdpEvents.set('Network.requestWillBeSent', (value) => {
+  onNetworkRequest = (value) => {
     if (
       value &&
       typeof value === 'object' &&
@@ -1725,7 +1738,7 @@ try {
       value.request.url.endsWith('/api/voice/join')
     )
       automaticJoins++;
-  });
+  };
   await call('Network.enable');
   await writeDraft('@' + referencedVoice.name);
   await wait(`!!document.querySelector('#mention-option-voice-${referencedVoice.id}')`);
@@ -1748,7 +1761,7 @@ try {
   await wait("document.activeElement?.hasAttribute('data-voice-channel-id')");
   await js('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
   assert.equal(automaticJoins, 0, 'Voice references must not join or capture media');
-  cdpEvents.delete('Network.requestWillBeSent');
+  onNetworkRequest = undefined;
 
   await showNavigationSection('Direct Messages');
   await js('document.querySelector(\'button[aria-label="Find or start a conversation"]\').click()');
@@ -1942,7 +1955,7 @@ try {
     'Second-tab notification/focus adapters must be installed before delivery',
   );
   const noticeFrames = new Map<string, number>();
-  cdpEvents.set('Network.webSocketFrameReceived', (value) => {
+  onWebSocketFrame = (value) => {
     if (
       !value ||
       typeof value !== 'object' ||
@@ -1964,7 +1977,7 @@ try {
     ) {
       noticeFrames.set(event[1].messageId, (noticeFrames.get(event[1].messageId) ?? 0) + 1);
     }
-  });
+  };
   await call('Network.enable');
   await call('Network.enable', {}, attached.sessionId);
   const crossTab = await app.inject({
@@ -2025,7 +2038,7 @@ try {
     await js(`Object.keys(localStorage).filter(key=>key.startsWith('${marker}')).length`),
     1,
   );
-  cdpEvents.delete('Network.webSocketFrameReceived');
+  onWebSocketFrame = undefined;
   await call('Target.closeTarget', { targetId: secondTarget.targetId });
   await js(
     `for(const key of Object.keys(localStorage))if(key.startsWith('${marker}'))localStorage.removeItem(key);delete document.hasFocus;window.dispatchEvent(new Event('focus'))`,

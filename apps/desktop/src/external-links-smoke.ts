@@ -54,7 +54,7 @@ async function run() {
   await click('https://example.com/link-smoke');
   for (let attempt = 0; opened.length === 0 && attempt < 100; attempt++) await delay(50);
   assert.deepEqual(opened, ['https://example.com/link-smoke']);
-  assert.ok(requests.includes('https://example.com/link-smoke'));
+  assert.ok(requests.some((url) => url === 'https://example.com/link-smoke'));
   for (const url of [
     'javascript:void(0)',
     'file:///not-a-real-link-smoke-file',

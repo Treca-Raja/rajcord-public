@@ -44,6 +44,8 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
+      - run: pnpm setup:desktop
+      - run: pnpm --filter @tricord/desktop test:obs-options
       - run: pnpm desktop:obs:setup
       - run: pnpm desktop:package
       - run: node scripts/desktop-audit.mjs
