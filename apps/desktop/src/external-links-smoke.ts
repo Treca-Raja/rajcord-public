@@ -4,7 +4,18 @@ import { createServer } from 'node:http';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { callSmokeBrowserFunction } from './browser-function-smoke.js';
 import { createWindowOpenHandler } from './external-links.js';
+
+function clickFixtureLink(this: Document, url: string) {
+  const link = this.createElement('a');
+  link.href = url;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  this.body.append(link);
+  link.click();
+  link.remove();
+}
 
 // Exercise Electron's real event with a recording OS adapter, without launching a browser.
 const profile = path.resolve(__dirname, '../.local/external-links-smoke');
@@ -46,15 +57,19 @@ async function run() {
   win.webContents.on('will-navigate', (event) => event.preventDefault());
   await win.loadURL(target);
   async function click(url: string) {
-    await win.webContents.executeJavaScript(
-      `(()=>{const a=document.createElement('a');a.href=${JSON.stringify(url)};a.target='_blank';a.rel='noopener noreferrer';document.body.append(a);a.click();a.remove()})()`,
-      true,
-    );
+    await callSmokeBrowserFunction(win.webContents, clickFixtureLink, [url], true);
+    assert.equal(win.webContents.debugger.isAttached(), false);
   }
-  await click('https://example.com/link-smoke');
-  for (let attempt = 0; opened.length === 0 && attempt < 100; attempt++) await delay(50);
-  assert.deepEqual(opened, ['https://example.com/link-smoke']);
-  assert.ok(requests.some((url) => url === 'https://example.com/link-smoke'));
+  const fixture = new URL('https://example.com/link-smoke');
+  const plainFixture = fixture.href;
+  fixture.searchParams.set('label', 'Quotes \'" & backslash \\');
+  const expected = [plainFixture, fixture.href];
+  for (const [index, url] of expected.entries()) {
+    await click(url);
+    for (let attempt = 0; opened.length <= index && attempt < 100; attempt++) await delay(50);
+    assert.deepEqual(opened, expected.slice(0, index + 1));
+    assert.ok(requests.some((request) => request === url));
+  }
   for (const url of [
     'javascript:void(0)',
     'file:///not-a-real-link-smoke-file',
@@ -63,7 +78,7 @@ async function run() {
   ]) {
     await click(url);
     await delay(200);
-    assert.equal(opened.length, 1);
+    assert.deepEqual(opened, expected);
     assert.equal(BrowserWindow.getAllWindows().length, 1);
   }
   await win.loadURL('about:blank');
@@ -71,7 +86,7 @@ async function run() {
   await click('https://example.com/untrusted');
   for (let attempt = 0; requests.length === previous && attempt < 100; attempt++) await delay(50);
   assert.equal(requests.at(-1), 'https://example.com/untrusted');
-  assert.equal(opened.length, 1);
+  assert.deepEqual(opened, expected);
   assert.equal(BrowserWindow.getAllWindows().length, 1);
   console.log(
     'PASS: Electron web-link delegation, unsafe destinations, untrusted origin and popup denial (OS adapter recorded).',

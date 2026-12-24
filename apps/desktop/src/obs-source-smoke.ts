@@ -3,13 +3,20 @@ import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { app, BrowserWindow } from 'electron';
+import { callSmokeBrowserFunction } from './browser-function-smoke.js';
 
-function sourceMarker() {
-  const canvas = document.createElement('canvas');
+function playSourceVideo(this: Document, url: string) {
+  const video = this.querySelector('video')!;
+  video.src = url;
+  return video.play();
+}
+
+function sourceMarker(this: Document) {
+  const canvas = this.createElement('canvas');
   canvas.width = 320;
   canvas.height = 10;
   canvas.style.cssText = 'position:fixed;top:0;left:0;width:320px;height:10px';
-  document.body.appendChild(canvas);
+  this.body.appendChild(canvas);
   const context = canvas.getContext('2d')!;
   const paint = () => {
     const stamp = Date.now() & 0xffffff;
@@ -61,15 +68,17 @@ async function run() {
   );
   await win.loadFile(file);
   if (video)
-    await win.webContents.executeJavaScript(
-      `(async()=>{const v=document.querySelector('video');v.src=${JSON.stringify(pathToFileURL(path.resolve(video)).href)};await v.play()})()`,
+    await callSmokeBrowserFunction(
+      win.webContents,
+      playSourceVideo,
+      [pathToFileURL(path.resolve(video)).href],
       true,
     );
   if (
     process.env.RAJCORD_SCREEN_BENCH_MARKER === '1' &&
     process.env.RAJCORD_SCREEN_BENCH_INDEXED !== '1'
   )
-    await win.webContents.executeJavaScript('(' + sourceMarker.toString() + ')()');
+    await callSmokeBrowserFunction(win.webContents, sourceMarker, []);
   win.setTitle(title);
   process.send?.(win.getNativeWindowHandle().readBigUInt64LE().toString());
   let otherWindow: BrowserWindow | undefined;
