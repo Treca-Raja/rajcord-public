@@ -3,6 +3,7 @@ import {
   browserSmokeCreatedMessageId,
   callBrowserSmokeFunction,
   parseBrowserSmokeMessage,
+  trackBrowserSmokeNotices,
 } from './browser-smoke-cdp.js';
 
 describe('browser smoke CDP messages', () => {
@@ -17,7 +18,11 @@ describe('browser smoke CDP messages', () => {
       { request: { url: 'http://127.0.0.1/fixture' } },
       { url: 'http://127.0.0.1/fixture' },
     ],
-    ['Network.webSocketFrameReceived', { response: { payloadData: '42[]' } }, { payload: '42[]' }],
+    [
+      'Network.webSocketFrameReceived',
+      { response: { payloadData: '42[]' } },
+      { payload: '42[]', sessionId: undefined },
+    ],
   ])('accepts only the data needed by %s', (method, params, expected) => {
     expect(parseBrowserSmokeMessage(JSON.stringify({ method, params }))).toEqual({
       kind: 'event',
@@ -56,6 +61,8 @@ describe('browser smoke CDP messages', () => {
     '{"method":"Fetch.requestPaused","params":{"requestId":3,"request":{"url":"http://127.0.0.1"}}}',
     '{"method":"Network.requestWillBeSent","params":{"request":{"url":3}}}',
     '{"method":"Network.webSocketFrameReceived","params":{"response":{"payloadData":3}}}',
+    '{"method":"Network.webSocketFrameReceived","sessionId":3,"params":{"response":{"payloadData":"42[]"}}}',
+    '{"method":"Network.webSocketFrameReceived","sessionId":"","params":{"response":{"payloadData":"42[]"}}}',
     '{"method":null,"id":1,"result":{}}',
     '{"method":"Fetch.requestPaused","params":{},"id":1}',
     '{"id":"1","result":{}}',
@@ -80,6 +87,27 @@ describe('browser smoke CDP messages', () => {
       '2',
     ])
       expect(browserSmokeCreatedMessageId(payload)).toBeUndefined();
+  });
+
+  it('requires a notice from the root tab and the expected attached tab', () => {
+    const notices = trackBrowserSmokeNotices('expected-tab');
+    const params = { response: { payloadData: '42["message:created",{"messageId":"fixture"}]' } };
+    function receive(sessionId?: string) {
+      const event = parseBrowserSmokeMessage(
+        JSON.stringify({ method: 'Network.webSocketFrameReceived', params, sessionId }),
+      );
+      if (event?.kind !== 'event' || event.method !== 'Network.webSocketFrameReceived')
+        throw new Error('Expected a parsed WebSocket frame.');
+      notices.record(event.payload, event.sessionId);
+    }
+
+    receive();
+    receive();
+    receive('other-tab');
+    expect(notices.receivedInBothTabs('fixture')).toBe(false);
+    receive('expected-tab');
+    expect(notices.receivedInBothTabs('fixture')).toBe(true);
+    expect(notices.receivedInBothTabs('other-message')).toBe(false);
   });
 });
 

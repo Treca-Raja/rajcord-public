@@ -13,10 +13,11 @@ import { AuthService } from './service.js';
 import { createApp } from '../app.js';
 import { voiceConfig } from '../voice/config.js';
 import {
-  browserSmokeCreatedMessageId,
   callBrowserSmokeFunction,
   notificationSenderPreference,
   parseBrowserSmokeMessage,
+  selectNotificationMode,
+  trackBrowserSmokeNotices,
   writeComposerDraft,
 } from './browser-smoke-cdp.js';
 import { waitForBrowserPort } from './browser-startup.js';
@@ -103,7 +104,7 @@ const pending = new Map<
 >();
 let onFetchPaused: ((requestId: string, url: string) => void) | undefined;
 let onNetworkRequest: ((url: string) => void) | undefined;
-let onWebSocketFrame: ((payload: string) => void) | undefined;
+let onWebSocketFrame: ((payload: string, sessionId: string | undefined) => void) | undefined;
 let sequence = 0;
 async function call<T = Record<string, unknown>>(
   method: string,
@@ -256,7 +257,7 @@ try {
           onNetworkRequest?.(message.url);
           break;
         case 'Network.webSocketFrameReceived':
-          onWebSocketFrame?.(message.payload);
+          onWebSocketFrame?.(message.payload, message.sessionId);
           break;
       }
       return;
@@ -1922,12 +1923,8 @@ try {
     true,
     'Second-tab notification/focus adapters must be installed before delivery',
   );
-  const noticeFrames = new Map<string, number>();
-  onWebSocketFrame = (payload) => {
-    const messageId = browserSmokeCreatedMessageId(payload);
-    if (messageId !== undefined)
-      noticeFrames.set(messageId, (noticeFrames.get(messageId) ?? 0) + 1);
-  };
+  const notices = trackBrowserSmokeNotices(attached.sessionId);
+  onWebSocketFrame = notices.record;
   await call('Network.enable');
   await call('Network.enable', {}, attached.sessionId);
   const crossTab = await app.inject({
@@ -1937,10 +1934,12 @@ try {
     payload: { body: 'Coordinated cross-tab alert', clientId: randomUUID() },
   });
   assert.equal(crossTab.statusCode, 200);
+  const crossTabMessageId = crossTab.json().message.id;
   await waitCondition(
-    async () => noticeFrames.get(crossTab.json().message.id) === 2,
+    async () => notices.receivedInBothTabs(crossTabMessageId),
     'both tabs receive the same authenticated notice',
   );
+  onWebSocketFrame = undefined;
   try {
     await waitCondition(
       () => js(`Object.keys(localStorage).filter(key=>key.startsWith('${marker}')).length>=1`),
@@ -2026,10 +2025,11 @@ try {
   await wait(
     `JSON.parse(localStorage.getItem('tricord-notification-device-v2:${user.id}')).volume===0.25`,
   );
-  async function mode(value: string) {
-    await wait(`(()=>{const input=document.querySelector('.notification-settings select');
-      if(!input||input.matches(':disabled'))return false;
-      input.value=${JSON.stringify(value)};input.dispatchEvent(new Event('change',{bubbles:true}));return true})()`);
+  async function mode(value: 'default' | 'muted') {
+    await waitCondition(
+      () => callBrowserSmokeFunction(call, selectNotificationMode, value),
+      'conversation alert mode can be selected',
+    );
     await waitCondition(async () => {
       const row = (
         await fixture.database.pool.query(

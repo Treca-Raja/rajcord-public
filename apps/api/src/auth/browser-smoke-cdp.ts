@@ -1,7 +1,12 @@
 type BrowserMessage =
   | { kind: 'event'; method: 'Fetch.requestPaused'; requestId: string; url: string }
   | { kind: 'event'; method: 'Network.requestWillBeSent'; url: string }
-  | { kind: 'event'; method: 'Network.webSocketFrameReceived'; payload: string }
+  | {
+      kind: 'event';
+      method: 'Network.webSocketFrameReceived';
+      payload: string;
+      sessionId: string | undefined;
+    }
   | { kind: 'result'; id: number; result: Record<string, unknown> }
   | { kind: 'error'; id: number; code: number };
 
@@ -24,6 +29,7 @@ export function parseBrowserSmokeMessage(data: unknown): BrowserMessage | undefi
   if (!isObject(message)) return;
   if ('method' in message) {
     if ('id' in message || !isObject(message.params)) return;
+    const { sessionId } = message;
     const { requestId, request, response } = message.params;
     switch (message.method) {
       case 'Fetch.requestPaused':
@@ -40,9 +46,14 @@ export function parseBrowserSmokeMessage(data: unknown): BrowserMessage | undefi
           return { kind: 'event', method: message.method, url: request.url };
         break;
       case 'Network.webSocketFrameReceived':
-        if (isObject(response) && typeof response.payloadData === 'string')
-          return { kind: 'event', method: message.method, payload: response.payloadData };
-        break;
+        if (!isObject(response) || typeof response.payloadData !== 'string') break;
+        if (sessionId !== undefined && (typeof sessionId !== 'string' || !sessionId)) break;
+        return {
+          kind: 'event',
+          method: message.method,
+          payload: response.payloadData,
+          sessionId,
+        };
     }
     return;
   }
@@ -69,6 +80,22 @@ export function browserSmokeCreatedMessageId(payload: string): string | undefine
     const { messageId } = event[1];
     return typeof messageId === 'string' ? messageId : undefined;
   }
+}
+
+export function trackBrowserSmokeNotices(attachedSessionId: string) {
+  const primary = new Set<string>();
+  const secondary = new Set<string>();
+  return {
+    record(payload: string, sessionId: string | undefined) {
+      const messageId = browserSmokeCreatedMessageId(payload);
+      if (messageId === undefined) return;
+      if (sessionId === undefined) primary.add(messageId);
+      if (sessionId === attachedSessionId) secondary.add(messageId);
+    },
+    receivedInBothTabs(messageId: string) {
+      return primary.has(messageId) && secondary.has(messageId);
+    },
+  };
 }
 
 type BrowserCommand = <T>(method: string, params: Record<string, unknown>) => Promise<T>;
@@ -135,5 +162,14 @@ export function notificationSenderPreference(
   );
   if (!input || input.matches(':disabled') || (requireChecked && !input.checked)) return false;
   input.click();
+  return true;
+}
+
+export function selectNotificationMode(this: Document, value: 'default' | 'muted'): boolean {
+  const input = this.querySelector<HTMLSelectElement>('.notification-settings select');
+  if (!input || input.matches(':disabled')) return false;
+  input.value = value;
+  if (input.value !== value) return false;
+  input.dispatchEvent(new Event('change', { bubbles: true }));
   return true;
 }
