@@ -59,10 +59,11 @@ function clickRendererButton(this: Document, label: string) {
 }
 
 function confirmRendererSource(this: Document, name: string) {
-  const button = Array.from(this.querySelectorAll<HTMLButtonElement>('button.source')).find(
-    (candidate) => candidate.title === name,
-  );
-  if (!button || button.disabled) return false;
+  const [button, duplicate] = Array.from(
+    this.querySelectorAll<HTMLButtonElement>('button.source'),
+  ).filter((candidate) => candidate.title === name);
+  if (!button || duplicate || button.matches(':disabled') || button.closest('[hidden]'))
+    return false;
   button.click();
   const confirm = this.querySelector<HTMLButtonElement>('#confirm');
   if (!confirm || confirm.disabled) return false;

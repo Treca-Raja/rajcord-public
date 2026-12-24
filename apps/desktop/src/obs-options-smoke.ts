@@ -24,6 +24,10 @@ async function hasUserActivation(this: Document) {
 
 async function checkClosingPicker(owner: BrowserWindow, name: string) {
   let confirmed: unknown;
+  let allowClose!: () => void;
+  const closeAllowed = new Promise<void>((resolve) => {
+    allowClose = resolve;
+  });
   const picker = await openScreenPicker({
     owner,
     signal: new AbortController().signal,
@@ -44,6 +48,8 @@ async function checkClosingPicker(owner: BrowserWindow, name: string) {
       }),
       select: async (_caller, choice) => {
         confirmed = choice;
+        // Keep the renderer alive until its click command has returned.
+        await closeAllowed;
         picker.close();
         return { ok: true, data: { selected: true } };
       },
@@ -68,9 +74,11 @@ async function checkClosingPicker(owner: BrowserWindow, name: string) {
       ready();
     })`);
     assert.equal(await selectSmokeSource(contents, name), true);
+    allowClose();
     await closed;
     assert.deepEqual(confirmed, { requestId: 'fixture-request', handle: 'exact', sound: 'none' });
   } finally {
+    allowClose();
     picker.close();
   }
 }
@@ -140,6 +148,24 @@ async function run() {
     const fixtureName = 'Rajcord "fixture" & \'capture\'';
     assert.equal(await selectSmokeSource(webContents, 'Rajcord "fixture"'), false);
     assert.deepEqual(await webContents.executeJavaScript('window.pickerClicks'), []);
+    await webContents.executeJavaScript(`{
+      const source = document.querySelectorAll('button.source')[1];
+      const duplicate = source.cloneNode(true);
+      duplicate.id = 'duplicate-source';
+      duplicate.disabled = true;
+      source.after(duplicate);
+    }`);
+    assert.equal(await selectSmokeSource(webContents, fixtureName), false);
+    assert.deepEqual(await webContents.executeJavaScript('window.pickerClicks'), []);
+    await webContents.executeJavaScript("document.querySelector('#duplicate-source').remove()");
+    await webContents.executeJavaScript(
+      "document.querySelectorAll('button.source')[1].hidden = true",
+    );
+    assert.equal(await selectSmokeSource(webContents, fixtureName), false);
+    assert.deepEqual(await webContents.executeJavaScript('window.pickerClicks'), []);
+    await webContents.executeJavaScript(
+      "document.querySelectorAll('button.source')[1].hidden = false",
+    );
     assert.equal(await selectSmokeSource(webContents, fixtureName), true);
     assert.deepEqual(await webContents.executeJavaScript('window.pickerClicks'), [
       fixtureName,
