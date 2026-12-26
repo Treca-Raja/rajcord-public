@@ -354,9 +354,19 @@ for (const sound of ['none', 'tab', 'three', 'nine'] as const) {
           );
           expect(await b.js("document.querySelector('#screen-panel').dataset.layout")).toBe('grid');
           const heights = sound === 'nine' ? [480, 480] : [720, 1080];
-          await b.wait(
-            `JSON.stringify([...document.querySelectorAll('[data-screen-playback]')].map(video=>video.videoHeight).sort((a,b)=>a-b))==='${JSON.stringify(heights)}'`,
-          );
+          await expect
+            .poll(
+              () =>
+                b.js(
+                  "[...document.querySelectorAll('[data-screen-playback]')].map(video=>video.videoHeight).sort((a,b)=>a-b)",
+                ),
+              {
+                interval: 100,
+                timeout: 20_000,
+                message: 'Watched streams reach the expected heights',
+              },
+            )
+            .toEqual(heights);
         }
         const shareId = server.voice!.leases.get(publisher.auth.user.id)!.id;
         const beforeVoice = sound === 'nine' ? await voiceBytes() : [];
