@@ -22,7 +22,7 @@
     "socket.io-client": "^4.8.1"
   },
   "devDependencies": {
-    "@types/react": "^19.2.0",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.2.0",
     "@vitejs/plugin-react": "^6.3.0",
     "twemoji-art": "npm:@discordapp/twemoji@16.0.1",
