@@ -44,6 +44,11 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
+      - run: pnpm setup:desktop
+      - name: Verify external links in Electron
+        timeout-minutes: 2
+        run: pnpm --filter @tricord/desktop test:links
+      - run: pnpm --filter @tricord/desktop test:obs-options
       - run: pnpm desktop:obs:setup
       - run: pnpm desktop:package
       - run: node scripts/desktop-audit.mjs

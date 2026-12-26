@@ -2,6 +2,19 @@
 
 The screen API can issue 60-second TURN REST credentials using a dedicated coturn secret. Direct P2P stays preferred through normal ICE candidate selection. Coturn carries fallback traffic, including when both peers use allocations on the same server. LiveKit continues to own voice and its embedded TURN policy. The legacy screen relay selection remains available for rollback. The screen feature runs on the existing authenticated voice binding and checks that binding before issuing or renewing credentials.
 
+## TURN CodeQL dispositions
+
+Keep the credential and message formats used by the pinned coturn release and the local TURN clients. Coturn REST derives the temporary password from the timestamped username using HMAC-SHA1 and Base64. TURN then uses the STUN long-term credential mechanism, which defines the MD5 key derivation and HMAC-SHA1 `MESSAGE-INTEGRITY` used by these fixtures. [Coturn 4.19.2 TURN REST documentation](https://github.com/coturn/coturn/blob/4.19.2/README.turnserver#L830-L846) · [RFC 8656 §5](https://www.rfc-editor.org/rfc/rfc8656.html#section-5) · RFC 8489 [§9.2.2](https://www.rfc-editor.org/rfc/rfc8489.html#section-9.2.2) and [§14.5](https://www.rfc-editor.org/rfc/rfc8489.html#section-14.5)
+
+- **#11** Keep the STUN long-term credential expression in `apps/api/src/screen/network-fixture.ts` for the ephemeral fixture. It generates random credentials and binds to IPv4 loopback.
+- **#13** Keep the matching protocol calculation in `apps/api/src/screen/network-fixture.test.ts` so the test client can authenticate to that fixture.
+- **#14** Keep the same fixture expression identified by #11. The fixture restricts relayed peer traffic to its own loopback allocations.
+- **#15** Keep the expected coturn REST credential calculation in `apps/api/src/screen/relay.test.ts` to check the credential returned by the issuer.
+- **#16** Keep coturn REST credential generation in `apps/api/src/screen/relay.ts`. The dedicated configuration uses its own secret, credentials expire after 60 seconds, authorization is tied to the session's voice binding, and the username retains an opaque account suffix for allocation quotas across renewals.
+- **#17** Keep the STUN protocol calculation in `scripts/test-coturn-control.mjs` to verify interoperability with the controlled coturn instance. The script connects over loopback and runs with credentials from the local qualification harness.
+
+These dispositions record source and protocol verification. Installed-client, deployed-relay and WAN acceptance remain open for this review. GitHub alert status requires a separate dashboard decision.
+
 ## Local qualification
 
 On Windows, build with `pnpm desktop:obs:setup` and `pnpm build`. Run `pwsh -NoProfile -File scripts/test-screen-coturn.ps1 -Extended -Long` with Docker Desktop and OpenSSL. The fixture generates a one-day localhost certificate and a random secret. It publishes only loopback listener ports, runs coturn and the owned Electron media fixtures, and tears down its containers and keys. The relay advertises its private fixture bridge address and accepts peer permissions only for that address. The host configuration has a separate destination policy. The harness stops on a new Windows Audio failure and verifies the authorized tone after ICE restart and rejoin. `-Long` checks media past the original allocation lifetime, records the container interface transmit byte delta over the one-viewer run, and confirms that the allocation gauge returns to zero after disconnect.

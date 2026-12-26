@@ -13,20 +13,16 @@ if (
   !path.basename(profile).startsWith('screen-picker-smoke-')
 )
   throw new Error('Unexpected picker fixture path.');
+let fixture = 'screen-picker-smoke';
+if (process.argv.includes('--obs-options')) fixture = 'obs-options-smoke';
+if (process.argv.includes('--native')) fixture = 'native-capture-smoke';
 const env = { ...process.env };
 delete env.ELECTRON_RUN_AS_NODE;
 try {
   const child = spawn(
     require('electron'),
     [
-      fileURLToPath(
-        new URL(
-          process.argv.includes('--native')
-            ? '../apps/desktop/dist/native-capture-smoke.js'
-            : '../apps/desktop/dist/screen-picker-smoke.js',
-          import.meta.url,
-        ),
-      ),
+      fileURLToPath(new URL(`../apps/desktop/dist/${fixture}.js`, import.meta.url)),
       '--picker-profile=' + profile,
     ],
     { env, stdio: 'inherit', windowsHide: true },

@@ -5,7 +5,7 @@
   "version": "0.1.0",
   "packageManager": "pnpm@11.25.0",
   "engines": {
-    "node": ">=24.0.0"
+    "node": "^24.15.0 || >=26.0.0"
   },
   "scripts": {
     "setup:desktop": "pnpm --filter @tricord/desktop exec install-electron",
