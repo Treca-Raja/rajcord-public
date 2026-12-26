@@ -68,23 +68,27 @@ try {
     process.platform === 'win32' && existsSync('C:/Program Files/Git/usr/bin/openssl.exe')
       ? 'C:/Program Files/Git/usr/bin/openssl.exe'
       : 'openssl';
-  run(openssl, [
-    'req',
-    '-x509',
-    '-newkey',
-    'rsa:2048',
-    '-nodes',
-    '-days',
-    '2',
-    '-subj',
-    '/CN=Rajcord disposable hosting fixture',
-    '-addext',
-    `subjectAltName=DNS:${publicHost},DNS:${turnHost}`,
-    '-keyout',
-    path.join(certs, 'privkey.pem'),
-    '-out',
-    path.join(certs, 'fullchain.pem'),
-  ]);
+  const certificate = path.join(certs, 'fullchain.pem');
+  const writeCertificate = (key, options = []) =>
+    run(openssl, [
+      'req',
+      '-x509',
+      '-newkey',
+      key,
+      ...options,
+      '-nodes',
+      '-days',
+      '2',
+      '-subj',
+      '/CN=Rajcord disposable hosting fixture',
+      '-addext',
+      `subjectAltName=DNS:${publicHost},DNS:${turnHost}`,
+      '-keyout',
+      path.join(certs, 'privkey.pem'),
+      '-out',
+      certificate,
+    ]);
+  writeCertificate('rsa:2048');
   writeFileSync(
     path.join(directory, 'override.yaml'),
     `services:
@@ -99,17 +103,34 @@ try {
     user: '${process.getuid?.() ?? 0}:${process.getgid?.() ?? 0}'
   proxy:
     ports: !override ['127.0.0.1::443/tcp']
+  certbot:
+    networks: !reset []
+    network_mode: none
 volumes: !reset {}
 `,
   );
   // Parse without printing expanded env_file secrets, and enforce no named fixture volumes.
   phase = 'Compose configuration';
-  const parsed = JSON.parse(compose(['config', '--format', 'json']));
+  const parsed = JSON.parse(compose(['--profile', 'tools', 'config', '--format', 'json']));
   assert.equal(Object.keys(parsed.volumes ?? {}).length, 0);
   assert.equal(parsed.services.postgres.ports, undefined);
   assert.equal(parsed.services.app.ports, undefined);
   assert.equal(parsed.services.livekit.ports?.length ?? 0, 0);
+  assert.equal(parsed.services.certbot.network_mode, 'none');
+  const certbotTag = parsed.services.certbot.image.match(/:v(\d+\.\d+\.\d+)@sha256:/);
+  assert.ok(certbotTag);
   started = true;
+  phase = 'Certbot executable';
+  const certbotVersion = compose([
+    'run',
+    '--interactive=false',
+    '-T',
+    '--rm',
+    '--no-deps',
+    'certbot',
+    '--version',
+  ]);
+  assert.equal(certbotVersion.toString().trim(), `certbot ${certbotTag[1]}`);
   phase = 'database startup';
   compose(['up', '-d', '--wait', '--wait-timeout', '120', 'postgres']);
   phase = 'migrations';
@@ -131,7 +152,7 @@ volumes: !reset {}
       '--max-time',
       '20',
       '--cacert',
-      path.join(certs, 'fullchain.pem'),
+      certificate,
       '--resolve',
       `${publicHost}:${port}:127.0.0.1`,
       '--dump-header',
@@ -167,25 +188,60 @@ volumes: !reset {}
   assert.match(headers, /set-cookie:.*; Secure/i);
   assert.match(headers, /set-cookie:.*; HttpOnly/i);
   assert.match(headers, /set-cookie:.*SameSite=Strict/i);
-  phase = 'TURN TLS and private voice control';
+  const checkTurnTls = () =>
+    compose(['exec', '-T', 'app', 'node', '--input-type=module'], {
+      input: `
+      import {connect} from 'node:tls';
+      import {setTimeout as delay} from 'node:timers/promises';
+      const options = {
+        host: 'livekit',
+        port: 5349,
+        servername: '${turnHost}',
+        ca: ${JSON.stringify(readFileSync(certificate, 'utf8'))},
+      };
+      for (let attempt = 1; ; attempt++) {
+        try {
+          await new Promise((resolve, reject) => {
+            const socket = connect(options, () => { socket.end(); resolve(); });
+            socket.setTimeout(5000, () => socket.destroy(new Error('TURN TLS timeout')));
+            socket.on('error', reject);
+          });
+          break;
+        } catch (error) {
+          if (attempt === 10 || error.code !== 'ECONNREFUSED') throw error;
+          await delay(1000);
+        }
+      }
+    `,
+    });
+  phase = 'RSA TURN TLS';
+  checkTurnTls();
+  phase = 'private voice control';
   compose(['exec', '-T', 'app', 'node', '--input-type=module'], {
     input: `
     import assert from 'node:assert/strict';
-    import {connect, checkServerIdentity} from 'node:tls';
     import {RoomServiceClient} from 'livekit-server-sdk';
-    await new Promise((resolve, reject) => {
-      const socket = connect({host: 'livekit', port: 5349, servername: '${turnHost}', ca: ${JSON.stringify(readFileSync(path.join(certs, 'fullchain.pem'), 'utf8'))}, checkServerIdentity: (_host, cert) => checkServerIdentity('${turnHost}', cert)}, () => { socket.end(); resolve(); });
-      socket.setTimeout(5000, () => socket.destroy(new Error('TURN TLS timeout')));
-      socket.on('error', reject);
-    });
     const client = new RoomServiceClient(process.env.LIVEKIT_URL, process.env.LIVEKIT_API_KEY, process.env.LIVEKIT_API_SECRET);
     const room = await client.createRoom({name: 'disposable-hosting-fixture', emptyTimeout: 10});
     assert.equal(room.name, 'disposable-hosting-fixture');
     await client.deleteRoom(room.name);
   `,
   });
+  phase = 'P-384 certificate replacement';
+  writeCertificate('ec', ['-pkeyopt', 'ec_paramgen_curve:secp384r1']);
+  compose(['exec', '-T', 'proxy', 'nginx', '-t']);
+  compose(['exec', '-T', 'proxy', 'nginx', '-s', 'reload']);
+  compose(['restart', 'livekit']);
+  phase = 'P-384 HTTPS readiness';
+  assert.equal(
+    JSON.parse(request('/ready', ['--retry', '4', '--retry-all-errors', '--retry-max-time', '10']))
+      .database,
+    'connected',
+  );
+  phase = 'P-384 TURN TLS';
+  checkTurnTls();
   console.log(
-    'PASS: isolated hosted Compose, tmpfs database, migrations, domain HTTPS and TURN TLS identities, forwarding-header replacement, Secure login cookies and private LiveKit control.',
+    'PASS: isolated hosted Compose, Certbot executable, tmpfs database, migrations, RSA and P-384 domain HTTPS and TURN TLS identities, forwarding-header replacement, Secure login cookies and private LiveKit control.',
   );
 } catch (error) {
   console.error(`Hosted-stack verification failed during ${phase}.`);
