@@ -16,15 +16,40 @@ window.RTCPeerConnection=class extends NativePeer{constructor(config){super(conf
 navigator.mediaDevices.getDisplayMedia=async(options)=>{
  const f=window.__screenTest;f.calls++;f.options.push(options);
  const canvas=document.createElement('canvas');canvas.width=options.video.width.ideal;canvas.height=options.video.height.ideal;
- const context=canvas.getContext('2d');let frame=0;
+ const context=canvas.getContext('2d');let frame=0,drawing;
  const draw=()=>{context.fillStyle='#1c2630';context.fillRect(0,0,1920,1080);context.fillStyle='#a6ce8a';context.fillRect((frame++*12)%1800,100,120,800);context.fillStyle='white';context.font='50px sans-serif';context.fillText('OWNED SYNTHETIC SCREEN '+frame,60,80)};
- draw();const drawing=setInterval(draw,1000/options.video.frameRate.ideal),stream=canvas.captureStream(options.video.frameRate.ideal),video=stream.getVideoTracks()[0];
+ const captureRate=options.video.frameRate.ideal;
+ const setDrawRate=(rate)=>{
+  clearInterval(drawing);
+  f.drawRate=rate;
+  drawing=setInterval(draw,1000/rate);
+ };
+ f.resumeFullDrawRate=()=>setDrawRate(captureRate);
+ f.drawCount=()=>frame;
+ draw();setDrawRate(f.admissionPacing ? 5 : captureRate);
+ const stream=canvas.captureStream(captureRate),video=stream.getVideoTracks()[0];
  const settings=video.getSettings.bind(video),stop=video.stop.bind(video);
  video.getSettings=()=>({...settings(),displaySurface:'browser',});
  video.stop=()=>{clearInterval(drawing);stop()};f.tracks.push(video);
  if(options.audio){const audio=new AudioContext(),destination=audio.createMediaStreamDestination(),tone=audio.createOscillator();tone.connect(destination);tone.start();const track=destination.stream.getAudioTracks()[0];stream.addTrack(track);f.tracks.push(track);const end=track.stop.bind(track);track.stop=()=>{tone.stop();void audio.close();end()}}
  return stream;
 };`;
+
+const screenPlaybackProgress = `(() => {
+ const videos = [...document.querySelectorAll('[data-screen-playback]')];
+ const samples = window.__screenTest.playbackSamples ??= new WeakMap();
+ return videos.map(video => {
+  const {totalVideoFrames, droppedVideoFrames} = video.getVideoPlaybackQuality();
+  const frames = totalVideoFrames - droppedVideoFrames;
+  const stream = video.srcObject;
+  const previous = samples.get(video);
+  if (!previous || previous.stream !== stream || frames < previous.frames) {
+   samples.set(video, {stream, frames});
+   return false;
+  }
+  return frames > previous.frames && video.videoWidth > 0 && video.videoHeight === 480 && !video.paused;
+ });
+})()`;
 
 const delayedFirstPlaybackOutput = `
 (() => {
@@ -49,10 +74,13 @@ for (const sound of ['none', 'tab', 'three', 'nine'] as const) {
     async () => {
       const fanoutCase = sound === 'three' || sound === 'nine';
       const viewerCount = sound === 'nine' ? 9 : 3;
+      // Keep the canvases moving while the nine viewers negotiate and start decoding.
       const captureScript =
         sound === 'none'
           ? syntheticSource.replace("displaySurface:'browser',", '')
-          : syntheticSource;
+          : sound === 'nine'
+            ? syntheticSource + '\nwindow.__screenTest.admissionPacing=true;'
+            : syntheticSource;
       const config = await checkVoiceTestServices(),
         database = await testDatabase();
       const origin = 'http://127.0.0.1:3012',
@@ -141,7 +169,7 @@ for (const sound of ['none', 'tab', 'three', 'nine'] as const) {
             const browser = await launch();
             browsers.push(browser);
             await browser.call('Page.addScriptToEvaluateOnNewDocument', {
-              source: syntheticSource,
+              source: captureScript,
             });
             await setup(browser, login.token, origin);
             await browser.js("document.querySelector('.screen-launcher > button').click()");
@@ -153,8 +181,19 @@ for (const sound of ['none', 'tab', 'three', 'nine'] as const) {
             browsers.map(
               (browser) =>
                 browser.js(
-                  "Promise.all(window.__peers.map(peer=>peer.getStats())).then(reports=>reports.flatMap(report=>[...report.values()]).filter(stat=>stat.type==='inbound-rtp'&&stat.kind==='audio').reduce((sum,stat)=>sum+(stat.bytesReceived||0),0))",
-                ) as Promise<number>,
+                  `(async () => {
+                    const reports = await Promise.all(window.__peers.map(peer => peer.getStats()));
+                    const bytes = {inbound: 0, outbound: 0};
+                    for (const report of reports) {
+                      for (const stat of report.values()) {
+                        if (stat.kind !== 'audio') continue;
+                        if (stat.type === 'inbound-rtp') bytes.inbound += stat.bytesReceived ?? 0;
+                        if (stat.type === 'outbound-rtp') bytes.outbound += stat.bytesSent ?? 0;
+                      }
+                    }
+                    return bytes;
+                  })()`,
+                ) as Promise<{ inbound: number; outbound: number }>,
             ),
           );
         if (sound === 'nine') {
@@ -341,6 +380,8 @@ for (const sound of ['none', 'tab', 'three', 'nine'] as const) {
           await secondPublisher.wait(
             "document.querySelector('#screen-panel')?.dataset.phase==='preview'",
           );
+          if (sound === 'nine')
+            expect(await secondPublisher.js('window.__screenTest.options[0].audio')).toBe(false);
           expect(
             await secondPublisher.js("!document.querySelector('.screen-local-tile').hidden"),
           ).toBe(true);
@@ -367,6 +408,12 @@ for (const sound of ['none', 'tab', 'three', 'nine'] as const) {
               },
             )
             .toEqual(heights);
+          if (sound === 'nine')
+            await Promise.all(
+              [a, secondPublisher].map((browser) =>
+                browser.js('window.__screenTest.resumeFullDrawRate()'),
+              ),
+            );
         }
         const shareId = server.voice!.leases.get(publisher.auth.user.id)!.id;
         const beforeVoice = sound === 'nine' ? await voiceBytes() : [];
@@ -375,8 +422,10 @@ for (const sound of ['none', 'tab', 'three', 'nine'] as const) {
         await new Promise<void>((resolve) => setTimeout(resolve, 47000));
         if (sound === 'nine') {
           const afterVoice = await voiceBytes();
-          for (let index = 0; index < browsers.length; index++)
-            expect(afterVoice[index]!).toBeGreaterThan(beforeVoice[index]!);
+          for (let index = 0; index < browsers.length; index++) {
+            expect(afterVoice[index]!.inbound).toBeGreaterThan(beforeVoice[index]!.inbound);
+            expect(afterVoice[index]!.outbound).toBeGreaterThan(beforeVoice[index]!.outbound);
+          }
         }
         expect(renewals.size).toBe(browsers.length);
         for (const [id, count] of renewals) {
@@ -390,6 +439,20 @@ for (const sound of ['none', 'tab', 'three', 'nine'] as const) {
         expect(
           await b.js("document.querySelector('[data-screen-playback]').videoWidth"),
         ).toBeGreaterThan(0);
+        if (sound === 'nine') {
+          // Check late frame advancement on the current playback elements after renewal.
+          await Promise.all(
+            browsers.slice(1).map((browser, index) =>
+              expect
+                .poll(() => browser.js(screenPlaybackProgress), {
+                  interval: 100,
+                  timeout: 20_000,
+                  message: `Viewer ${index + 1} plays fresh frames after renewal`,
+                })
+                .toEqual(index === 0 ? [true, true] : [true]),
+            ),
+          );
+        }
         cleanupGate = new Promise<void>((resolve) => {
           releaseCleanup = resolve;
         });
@@ -456,6 +519,15 @@ for (const sound of ['none', 'tab', 'three', 'nine'] as const) {
               `(async () => ({
                 phase: document.querySelector('#screen-panel')?.dataset.phase,
                 error: document.querySelector('.screen-error')?.textContent,
+                drawRate: window.__screenTest.drawRate,
+                draws: window.__screenTest.drawCount?.(),
+                playback: [...document.querySelectorAll('[data-screen-playback]')].slice(0, 2).map(video => {
+                  const {totalVideoFrames, droppedVideoFrames} = video.getVideoPlaybackQuality();
+                  return {
+                    width: video.videoWidth, height: video.videoHeight, paused: video.paused,
+                    frames: totalVideoFrames, dropped: droppedVideoFrames,
+                  };
+                }),
                 peers: await Promise.all(window.__screenTest.peers
                   .filter(peer => peer.getTransceivers().some(t => t.receiver.track.kind === 'video'))
                   .slice(-12).map(async peer => {
