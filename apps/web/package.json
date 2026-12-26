@@ -26,6 +26,6 @@
     "@types/react-dom": "^19.2.0",
     "@vitejs/plugin-react": "^6.3.0",
     "twemoji-art": "npm:@discordapp/twemoji@16.0.1",
-    "vite": "^8.3.5"
+    "vite": "~8.3.7"
   }
 }

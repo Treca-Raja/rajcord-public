@@ -10,6 +10,7 @@ type Step = {
   with?: Record<string, unknown>;
   env?: Record<string, string>;
   'continue-on-error'?: boolean;
+  'timeout-minutes'?: number;
 };
 type Job = {
   uses?: string;
@@ -116,12 +117,17 @@ describe('verification and main-only delivery boundary', () => {
     expect(desktop.on).toHaveProperty('pull_request');
     expect(desktop.on.pull_request).toBeNull();
     const build = job(desktop, 'build');
+    const links = 'pnpm --filter @tricord/desktop test:links';
+    const obsOptions = 'pnpm --filter @tricord/desktop test:obs-options';
     for (const command of [
       'pnpm format:check',
       'pnpm lint',
       'pnpm typecheck',
       'pnpm test',
       'pnpm build',
+      'pnpm setup:desktop',
+      links,
+      obsOptions,
       'pnpm desktop:obs:setup',
       'pnpm desktop:package',
     ]) {
@@ -130,6 +136,13 @@ describe('verification and main-only delivery boundary', () => {
       expect(step?.if, command).toBeUndefined();
       expect(step?.['continue-on-error'], command).not.toBe(true);
     }
+    const commands = (build.steps ?? []).map((step) => step.run);
+    for (const smoke of [links, obsOptions]) {
+      expect(commands.indexOf('pnpm build')).toBeLessThan(commands.indexOf(smoke));
+      expect(commands.indexOf('pnpm setup:desktop')).toBeLessThan(commands.indexOf(smoke));
+      expect(commands.indexOf(smoke)).toBeLessThan(commands.indexOf('pnpm desktop:package'));
+    }
+    expect(build.steps?.find((step) => step.run === links)?.['timeout-minutes']).toBe(2);
     expect(build.steps?.some((step) => step.uses?.startsWith('actions/upload-artifact'))).toBe(
       false,
     );

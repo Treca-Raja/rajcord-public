@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
-import { BrowserWindow, desktopCapturer, screen, session } from 'electron';
+import { BrowserWindow, desktopCapturer, screen, session, type WebContents } from 'electron';
+import { callSmokeBrowserFunction } from './browser-function-smoke.js';
 import { screenPickerUrl } from './screen-picker.js';
 
 export function showDesktopViewer(win: BrowserWindow) {
@@ -19,19 +20,78 @@ export function showDesktopViewer(win: BrowserWindow) {
   console.log('RAJCORD_DESKTOP_VIEWER_READY');
 }
 
+function setRendererSelectOption(this: Document, label: string, value: string) {
+  const select = Array.from(this.querySelectorAll<HTMLSelectElement>('select[aria-label]')).find(
+    (candidate) => candidate.getAttribute('aria-label') === label,
+  );
+  const option =
+    select &&
+    (value
+      ? Array.from(select.options).find((choice) => choice.value === value)
+      : select.options[1]);
+  if (!select || select.matches(':disabled') || !option || option.matches(':disabled'))
+    return false;
+  select.value = option.value;
+  select.dispatchEvent(new Event('change', { bubbles: true }));
+  return true;
+}
+
+export function chooseSmokeOption(contents: WebContents, label: string, value = '') {
+  return callSmokeBrowserFunction(contents, setRendererSelectOption, [label, value], true);
+}
+
+function readPickerState(this: Document, title: string) {
+  const sources = Array.from(this.querySelectorAll<HTMLButtonElement>('button.source'));
+  return {
+    choices: sources.length,
+    fixture: sources.some((button) => button.title.includes(title)),
+    status: this.querySelector('#status')?.textContent,
+  };
+}
+
+function clickRendererButton(this: Document, label: string) {
+  const button = Array.from(this.querySelectorAll('button')).find(
+    (candidate) => candidate.textContent?.trim() === label && !candidate.disabled,
+  );
+  if (!button) return false;
+  button.click();
+  return true;
+}
+
+function confirmRendererSource(this: Document, name: string) {
+  const [button, duplicate] = Array.from(
+    this.querySelectorAll<HTMLButtonElement>('button.source'),
+  ).filter((candidate) => candidate.title === name);
+  if (!button || duplicate || button.matches(':disabled') || button.closest('[hidden]'))
+    return false;
+  button.click();
+  const confirm = this.querySelector<HTMLButtonElement>('#confirm');
+  if (!confirm || confirm.disabled) return false;
+  confirm.click();
+  return true;
+}
+
+export function selectSmokeSource(contents: WebContents, name: string) {
+  return callSmokeBrowserFunction(contents, confirmRendererSource, [name], true);
+}
+
+function hasQualityBadge(this: Document, quality: string) {
+  return this.querySelector('.screen-quality-badge')?.textContent?.includes(quality);
+}
+
 export async function nativeScreenSmoke(win: BrowserWindow, origin: string) {
   const token = process.env.RAJCORD_TEST_SESSION;
-  assert.match(token ?? '', /^[0-9a-f]{64}$/);
+  assert.ok(token && /^[0-9a-f]{64}$/.test(token), 'Invalid desktop smoke session token.');
   delete process.env.RAJCORD_TEST_SESSION;
   await session.defaultSession.cookies.set({
     url: origin,
     name: 'tricord_session',
-    value: token!,
+    value: token,
     httpOnly: true,
   });
   await win.loadURL(origin);
   const title = process.env.RAJCORD_TEST_WINDOW;
-  assert.match(title ?? '', /^Rajcord WGC fixture [a-f0-9-]{36}$/);
+  assert.ok(title && /^Rajcord WGC fixture [a-f0-9-]{36}$/.test(title));
   const js = (expression: string) => win.webContents.executeJavaScript(expression, true);
   const wait = async (check: () => Promise<unknown>, stage: string) => {
     for (let n = 0; n < 180; n++) {
@@ -45,10 +105,7 @@ export async function nativeScreenSmoke(win: BrowserWindow, origin: string) {
       (w) => w.webContents.getURL() === screenPickerUrl,
     );
     const choices =
-      picker &&
-      (await picker.webContents.executeJavaScript(
-        `({choices:document.querySelectorAll('button.source').length, fixture:[...document.querySelectorAll('button.source')].some(b=>b.title.includes(${JSON.stringify(title)})),status:document.querySelector('#status')?.textContent})`,
-      ));
+      picker && (await callSmokeBrowserFunction(picker.webContents, readPickerState, [title]));
     const sources = await desktopCapturer.getSources({
       types: ['window'],
       thumbnailSize: { width: 0, height: 0 },
@@ -61,26 +118,17 @@ export async function nativeScreenSmoke(win: BrowserWindow, origin: string) {
           status,
           choices,
           rawFixture: !!own,
-          titleMatched: own?.name.includes(title!),
+          titleMatched: own?.name.includes(title),
         }),
     );
   };
   const click = (label: string) =>
     wait(
-      () =>
-        js(
-          `(()=>{const b=[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(label)}&&!b.disabled);if(!b)return false;b.click();return true})()`,
-        ),
+      () => callSmokeBrowserFunction(win.webContents, clickRendererButton, [label], true),
       label,
     );
   const choose = (label: string, value?: string) =>
-    wait(
-      () =>
-        js(
-          `(()=>{const s=document.querySelector('select[aria-label="${label}"]');const o=s && ${value ? 'Array.from(s.options).find(o=>o.value===' + JSON.stringify(value) + ')' : 's.options[1]'};if(!o || o.disabled)return false;s.value=o.value;s.dispatchEvent(new Event('change',{bubbles:true}));return true})()`,
-        ),
-      label,
-    );
+    wait(() => chooseSmokeOption(win.webContents, label, value), label);
   win.show();
   await wait(() => js("!!document.querySelector('.profile-settings')"), 'Sign in');
   await js("document.querySelector('.profile-settings').click()");
@@ -116,7 +164,7 @@ export async function nativeScreenSmoke(win: BrowserWindow, origin: string) {
   const owned = sources.find((s) => s.id.split(':')[1] === process.env.RAJCORD_TEST_HWND);
   assert.ok(
     owned &&
-      owned.name.includes(title!) &&
+      owned.name.includes(title) &&
       sources.filter((s) => s.name === owned.name).length === 1,
     'The fixture must have a visible HWND and a unique picker label.',
   );
@@ -126,10 +174,7 @@ export async function nativeScreenSmoke(win: BrowserWindow, origin: string) {
       (w) => w.webContents.getURL() === screenPickerUrl,
     );
     if (!picker) return false;
-    return picker.webContents.executeJavaScript(
-      `(()=>{const b=Array.from(document.querySelectorAll('button.source')).find(b=>b.title===${JSON.stringify(owned.name)});if(!b)return false;b.click();const confirm=document.querySelector('#confirm');if(confirm.disabled)return false;confirm.click();return true})()`,
-      true,
-    );
+    return selectSmokeSource(picker.webContents, owned.name);
   }, 'Select exact fixture in isolated picker');
   await wait(
     () => js("document.querySelector('#screen-panel')?.dataset.phase==='preview'"),
@@ -157,9 +202,7 @@ export async function nativeScreenSmoke(win: BrowserWindow, origin: string) {
     await click('Apply stream quality');
     await wait(
       () =>
-        js(
-          `document.querySelector('.screen-quality-badge')?.textContent.includes('${height}p ${frameRate} FPS')`,
-        ),
+        callSmokeBrowserFunction(win.webContents, hasQualityBadge, [`${height}p ${frameRate} FPS`]),
       'Live publisher quality',
     );
     await js('document.querySelector(\'[aria-label="Close screen settings"]\').click()');

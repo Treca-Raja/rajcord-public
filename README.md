@@ -26,7 +26,7 @@ Changes follow `feature/* -> develop -> main`: create feature branches from `dev
 
 ## Windows prerequisites
 
-Windows 11, Node.js 24 LTS, pnpm 11.25.0, Git and Docker Desktop running Linux containers. Keep PostgreSQL and the API on loopback.
+Windows 11, Node.js 24 LTS (24.15.0 or later), pnpm 11.25.0, Git and Docker Desktop running Linux containers. Keep PostgreSQL and the API on loopback.
 
 Run commands from your current clone (for example `C:\path\to\rajcord-public`). If PowerShell cannot find the already-installed tools, add their locations for the current terminal:
 
