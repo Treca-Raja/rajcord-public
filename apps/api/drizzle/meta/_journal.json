@@ -64,6 +64,20 @@
       "when": 1794884873296,
       "tag": "0008_conscious_grey_gargoyle",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798315885794,
+      "tag": "0009_aspiring_malice",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798319657028,
+      "tag": "0010_glossy_guardian",
+      "breakpoints": true
     }
   ]
 }

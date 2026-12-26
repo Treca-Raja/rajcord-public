@@ -27,6 +27,8 @@ export type VoiceSessionDock = {
 import { NavigationSectionHeader } from '../../shared/NavigationSection';
 import { ScreenLauncher } from '../screen-sharing';
 import { ParticipantVolume } from '../../shared/ParticipantVolume';
+import { ProfileAvatarContent } from '../../shared/profile-avatar';
+import { useCommunityProfiles } from '../../shared/community-profiles';
 import { createPortal } from 'react-dom';
 export function VoicePanel({
   showDirectory = true,
@@ -52,6 +54,7 @@ export function VoicePanel({
   const controlsRef = useRef(call?.controls);
   controlsRef.current = call?.controls;
   const voice = call?.voice;
+  const profiles = useCommunityProfiles();
   const [expanded, setExpanded] = useState(true);
   const [channels, setChannels] = useState<VoiceChannel[]>([]),
     [error, setError] = useState(''),
@@ -231,14 +234,20 @@ export function VoicePanel({
                   (person) => {
                     const active = voice?.participants.find((item) => item.id === person.id);
                     const adjustable = !!active && person.id !== auth.user.id;
+                    const profile = profiles?.members.get(person.id);
+                    const name = profile?.displayName ?? person.name;
                     return (
                       <li key={person.id} data-speaking={active?.speaking}>
                         <button
                           className="voice-member"
-                          disabled={!adjustable}
-                          aria-haspopup={adjustable ? 'dialog' : undefined}
+                          disabled={!adjustable && !profile}
+                          aria-haspopup={adjustable || profile ? 'dialog' : undefined}
                           aria-expanded={adjustable ? participantId === person.id : undefined}
                           onClick={(event) => {
+                            if (!adjustable) {
+                              if (profile) profiles?.open(profile, event.currentTarget);
+                              return;
+                            }
                             setParticipantAnchor(event.currentTarget);
                             setParticipantId(person.id);
                           }}
@@ -250,10 +259,10 @@ export function VoicePanel({
                           }}
                         >
                           <span className="voice-member-avatar" aria-hidden="true">
-                            {person.name.slice(0, 1)}
+                            <ProfileAvatarContent name={name} id={person.id} lazy />
                           </span>
                           <span className="truncate">
-                            {person.name}
+                            {name}
                             {person.id === auth.user.id ? ' (you)' : ''}
                           </span>
                           {active?.muted && <MicOff size={14} aria-label="Muted" />}

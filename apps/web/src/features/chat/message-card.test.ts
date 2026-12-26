@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
 import type { ChatMessage } from '@tricord/shared';
 import { MessageCard } from './MessageCard';
+import { CommunityProfiles } from '../../shared/community-profiles';
 
 function message(id: string, username: string): ChatMessage {
   return {
@@ -94,4 +95,31 @@ it('marks opened originals and reply targets independently, and makes quotes nav
   expect(html).toContain('<button type="button" class="reply-quote"');
   expect(html).toContain('Jump to original from first_user');
   expect(html).toContain('Original text');
+});
+
+it('reuses approved avatar URLs across messages while using a visible witness for historical authors', () => {
+  const approved = message('member', 'approved_user').author;
+  const value = {
+    members: new Map([[approved.id, { ...approved, avatarVersion: 7 }]]),
+    rosterVersion: 1,
+    rosterAvailable: true,
+    avatarAvailable: true,
+    open: () => {},
+    invalidateMessageProfile: () => {},
+  };
+  const rows = Array.from({ length: 125 }, (_, index) => ({
+    ...message('row-' + index, approved.username),
+    author: approved,
+  }));
+  rows.push(message('old-message', 'historical_author'));
+  const html = renderToStaticMarkup(
+    createElement(
+      CommunityProfiles.Provider,
+      { value },
+      rows.map((item) => createElement(MessageCard, { item, key: item.id, ...actions })),
+    ),
+  );
+  const urls = [...html.matchAll(/<img src="([^"]+)"/g)].map((match) => match[1]);
+  expect(urls.slice(0, 125)).toEqual(Array(125).fill('/api/members/member/avatar?v=7'));
+  expect(urls[125]).toBe('/api/conversations/conversation/messages/old-message/author-avatar');
 });

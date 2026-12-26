@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import assert from 'node:assert/strict';
 import { io, type Socket } from 'socket.io-client';
+import sharp from 'sharp';
 import { PRESENCE_TIMING } from '@tricord/shared';
 import { testDatabase } from '../db/test-database.js';
 import { AuthService } from './service.js';
@@ -492,15 +493,17 @@ try {
   assert.equal(await js("!!document.querySelector('.message-context-menu')"), false);
   await reload();
   await wait(secureLinks);
-  const reply = await app.inject({
-    url: '/api/conversations/' + general + '/messages',
-    method: 'POST',
-    headers: ownerHeaders,
-    payload: {
-      body: 'Reply from independent session https://example.com/reply',
-      clientId: randomUUID(),
-    },
-  });
+  const sendOwnerReply = () =>
+    app.inject({
+      url: '/api/conversations/' + general + '/messages',
+      method: 'POST',
+      headers: ownerHeaders,
+      payload: {
+        body: 'Reply from independent session https://example.com/reply',
+        clientId: randomUUID(),
+      },
+    });
+  const reply = await sendOwnerReply();
   assert.equal(reply.statusCode, 200);
   await wait(
     "document.querySelector('.message-scroll').innerText.includes('Reply from independent session')",
@@ -509,6 +512,83 @@ try {
     await js('!!document.querySelector(\'.message-body a[href="https://example.com/reply"]\')'),
     true,
   );
+  const ownerWitness = reply.json().message.id;
+  const authorSelector = `[data-message-id="${ownerWitness}"] .chat-author-profile`;
+  await js(`document.querySelector(${JSON.stringify(authorSelector)}).click()`);
+  await wait(
+    "document.querySelector('.profile-dialog .profile-summary strong')?.textContent==='Browser owner'",
+  );
+  const profileAvatar = async (
+    edit: { displayName: string; bio: string; revision: number },
+    image?: Blob,
+  ) => {
+    const form = new FormData();
+    form.set(
+      'profile',
+      JSON.stringify(
+        image
+          ? { ...edit, action: 'replace', crop: { x: 0, y: 0, size: 256 } }
+          : { ...edit, action: 'remove' },
+      ),
+    );
+    if (image) form.set('image', image, 'browser-avatar.png');
+    const response = await fetch(origin + '/api/account/profile/avatar', {
+      method: 'POST',
+      headers: ownerHeaders,
+      body: form,
+    });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const png = await sharp({
+    create: { width: 256, height: 256, channels: 3, background: '#453ae6' },
+  })
+    .png()
+    .toBuffer();
+  const ownerUpdate = await profileAvatar(
+    { displayName: 'Renamed owner', bio: 'A live profile update', revision: 0 },
+    new Blob([new Uint8Array(png)], { type: 'image/png' }),
+  );
+  assert.equal(ownerUpdate.avatarVersion, 1);
+  await wait(
+    "document.querySelector('.profile-dialog .profile-bio')?.textContent==='A live profile update'",
+  );
+  await wait(
+    `document.querySelector(${JSON.stringify(authorSelector)})?.textContent==='Renamed owner'`,
+  );
+  await wait(
+    "document.querySelector('.profile-dialog .profile-avatar-image')?.dataset.loaded==='true'",
+  );
+  await wait(
+    `document.querySelector('[data-message-id="${ownerWitness}"] .profile-avatar-image')?.dataset.loaded==='true'`,
+  );
+  assert.match(
+    await js<string>(
+      "document.querySelector('.profile-dialog .profile-avatar-image').getAttribute('src')",
+    ),
+    new RegExp('/messages/' + ownerWitness + '/author-avatar'),
+  );
+  assert.equal(
+    await js(
+      `document.querySelector('[data-message-id="${ownerWitness}"] .profile-avatar-image').getAttribute('src')`,
+    ),
+    '/api/members/' + owner.id + '/avatar?v=1',
+  );
+  await screenshot('profile-avatar-card.png');
+  const deletedWitness = await app.inject({
+    url: '/api/conversations/' + general + '/messages/' + ownerWitness,
+    method: 'DELETE',
+    headers: ownerHeaders,
+  });
+  assert.equal(deletedWitness.statusCode, 200);
+  await wait("!document.querySelector('.profile-dialog')");
+  const restoredOwner = await profileAvatar({
+    displayName: 'Browser owner',
+    bio: '',
+    revision: ownerUpdate.profile.revision,
+  });
+  assert.equal(restoredOwner.avatarVersion, null);
+  assert.equal((await sendOwnerReply()).statusCode, 200);
   await messageAction(original.id, 'Edit message');
   await js(
     "(()=>{const input=document.querySelector('.edit-form textarea');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input,'Edited in browser https://example.com/edited');input.dispatchEvent(new Event('input',{bubbles:true}));})()",
@@ -2504,6 +2584,7 @@ try {
           'stale metadata edits preserve unsaved input',
           'archive, restore and reload persistence',
           'channel dialog keyboard focus and narrow layout',
+          'live author avatar and profile update, removal, and dismissal after witness deletion',
           'approval before socket subscription recovers on connect',
         ],
         profile,

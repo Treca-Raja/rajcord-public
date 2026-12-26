@@ -1,4 +1,5 @@
-import { Avatar } from '@tricord/ui';
+import { useCommunityProfiles } from '../../shared/community-profiles';
+import { ProfileAvatar } from '../../shared/profile-avatar';
 import { Eye, Plus, MicOff, MonitorUp } from 'lucide-react';
 import type { ScreenShare } from '@tricord/shared';
 import type { VoiceState } from '../voice/contracts';
@@ -118,16 +119,22 @@ export function ParticipantTile({
   expanded: boolean;
   open: (anchor: HTMLElement) => void;
 }) {
+  const profiles = useCommunityProfiles();
+  const profile = profiles?.members.get(person.id);
+  const name = profile?.displayName ?? person.name;
   return (
     <button
       type="button"
       className="screen-participant-tile"
       data-speaking={person.speaking}
-      disabled={own}
-      aria-label={`${person.name}${person.muted ? ', muted' : ''}`}
-      aria-haspopup={own ? undefined : 'dialog'}
+      disabled={own && !profile}
+      aria-label={`${name}${person.muted ? ', muted' : ''}`}
+      aria-haspopup={!own || profile ? 'dialog' : undefined}
       aria-expanded={own ? undefined : expanded}
-      onClick={(event) => open(event.currentTarget)}
+      onClick={(event) => {
+        if (!own) open(event.currentTarget);
+        else if (profile) profiles?.open(profile, event.currentTarget);
+      }}
       onContextMenu={(event) => {
         if (!own) {
           event.preventDefault();
@@ -136,7 +143,7 @@ export function ParticipantTile({
       }}
     >
       <span className="screen-participant-avatar">
-        <Avatar>{person.name.slice(0, 1).toUpperCase()}</Avatar>
+        <ProfileAvatar name={name.toUpperCase()} id={person.id} />
         {person.muted && (
           <span className="screen-participant-muted" aria-label="Muted">
             <MicOff size={12} />
@@ -144,7 +151,7 @@ export function ParticipantTile({
         )}
       </span>
       <span className="screen-participant-name">
-        <strong>{person.name}</strong>
+        <strong>{name}</strong>
         {own && <small>You</small>}
         <small className="screen-participant-status">
           {person.muted ? 'Muted' : person.speaking ? 'Speaking' : 'In voice'}

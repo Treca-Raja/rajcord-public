@@ -5,6 +5,7 @@ import { X, LogOut } from 'lucide-react';
 import { AppearancePreferences } from '../appearance';
 import { useAuth, type SettingsTab } from './context';
 import { PasswordRecoveryIssuer } from './PasswordRecovery';
+import { ProfileEditor } from './ProfileEditor';
 type Device = {
   id: string;
   device_label: string;
@@ -257,28 +258,32 @@ export function AccountPanel({
                     : state.user.status}
               </span>
             </div>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                const displayName = new FormData(e.currentTarget).get('displayName');
-                runInBackground(
-                  run(() => request('/account', 'PATCH', { displayName }), 'Display name saved.'),
-                );
-              }}
-            >
-              <label>
-                Display name
-                <input
-                  name="displayName"
-                  defaultValue={state.user.displayName}
-                  required
-                  maxLength={80}
-                />
-              </label>
-              <button className="primary" disabled={busy}>
-                Save name
-              </button>
-            </form>
+            {state.user.status === 'approved' ? (
+              <ProfileEditor />
+            ) : (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const displayName = new FormData(e.currentTarget).get('displayName');
+                  runInBackground(
+                    run(() => request('/account', 'PATCH', { displayName }), 'Display name saved.'),
+                  );
+                }}
+              >
+                <label>
+                  Display name
+                  <input
+                    name="displayName"
+                    defaultValue={state.user.displayName}
+                    required
+                    maxLength={80}
+                  />
+                </label>
+                <button className="primary" disabled={busy}>
+                  Save name
+                </button>
+              </form>
+            )}
             <h3>Change password</h3>
             <p>Changing your password signs out every device, including this one.</p>
             <form

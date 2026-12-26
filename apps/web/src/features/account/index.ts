@@ -8,3 +8,4 @@ export {
 } from './context';
 export { SignIn } from './SignIn';
 export { AccountPanel } from './AccountPanel';
+export { ProfileCard } from './ProfileCard';

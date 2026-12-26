@@ -1,6 +1,6 @@
 import { runInBackground } from '../shared/background';
 import type { ChannelCategory, Conversation, Invitation } from '@tricord/shared';
-import { Avatar } from '@tricord/ui';
+import { ProfileAvatar } from '../shared/profile-avatar';
 import { X, FolderPlus, Hash, Plus, MessageCirclePlus, Users } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { AppearanceBrand } from '../features/appearance';
@@ -235,7 +235,11 @@ export function CommunitySidebar({
                       <Users size={18} />
                     ) : (
                       <span className="conversation-avatar">
-                        <Avatar>{(peer?.displayName ?? conversation.name).slice(0, 1)}</Avatar>
+                        <ProfileAvatar
+                          name={peer?.displayName ?? conversation.name}
+                          id={peer?.id}
+                          lazy
+                        />
                         {peer && onlineIds.includes(peer.id) && <i aria-label="Online" />}
                       </span>
                     )}
@@ -309,6 +313,7 @@ export function CommunitySidebar({
         voiceSession={voiceSession}
         connected={connected}
         displayName={state.user.displayName}
+        userId={state.user.id}
         onSettings={() => openSettings()}
       />
     </aside>

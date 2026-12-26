@@ -23,7 +23,7 @@ import { Hash, ChevronDown, Settings, MessageCircle, Menu, X } from 'lucide-reac
 import type {
   Conversation,
   Invitation,
-  AuthUser,
+  MemberUser,
   ConversationUnread,
   ChannelCategoryPage,
   NotificationTarget,
@@ -40,6 +40,12 @@ import type { ScreenApplication } from '../features/screen-sharing';
 import { ScreenFeature } from './ScreenFeature';
 import { FeatureBoundary } from '../shared/FeatureBoundary';
 import { useCall } from '../shared/call';
+import { ProfileCard } from '../features/account';
+import {
+  CommunityProfiles,
+  type OpenProfile,
+  type AuthorProfile,
+} from '../shared/community-profiles';
 const noScreenSubscription = () => () => {};
 const noScreenSnapshot = () => false;
 export function App({ screenApplication }: { screenApplication?: ScreenApplication } = {}) {
@@ -65,10 +71,10 @@ function Community() {
     () => call?.screens?.inspect().open ?? false,
     noScreenSnapshot,
   );
-  const { state, connected, socket, request, openSettings } = useAuth();
-  const [conversations, setConversations] = useState<Conversation[]>([]),
+  const { state, connected, socket, request, refresh, openSettings } = useAuth();
+  const [storedConversations, setConversations] = useState<Conversation[]>([]),
     [invites, setInvites] = useState<Invitation[]>([]),
-    [members, setMembers] = useState<AuthUser[]>([]);
+    [members, setMembers] = useState<MemberUser[]>([]);
   const [categoryPage, setCategoryPage] = useState<ChannelCategoryPage>({
     categories: [],
     nextAfter: null,
@@ -112,6 +118,75 @@ function Community() {
     [error, setError] = useState(''),
     [modal, setModal] = useState<ConversationDialogMode | null>(null),
     [busy, setBusy] = useState(false);
+  const [profile, setProfile] = useState<{
+    id: string;
+    trigger: HTMLElement;
+    csrf: string;
+    message?: AuthorProfile;
+  } | null>(null);
+  const openProfile = useCallback<OpenProfile>(
+    (person, trigger, message) => {
+      setProfile({ id: person.id, trigger, csrf: state.csrfToken, message });
+    },
+    [state.csrfToken],
+  );
+  const invalidateMessageProfile = useCallback((conversationId: string, messageId: string) => {
+    setProfile((previous) =>
+      previous?.message?.conversationId === conversationId &&
+      previous.message.messageId === messageId
+        ? null
+        : previous,
+    );
+  }, []);
+  const profileMembers = useMemo(() => {
+    const byId = new Map(members.map((person) => [person.id, person]));
+    byId.set(state.user.id, { ...byId.get(state.user.id), ...state.user });
+    return byId;
+  }, [members, state.user]);
+  const communityProfiles = useMemo(
+    () => ({
+      members: profileMembers,
+      open: openProfile,
+      invalidateMessageProfile,
+      rosterVersion: presence.rosterVersion,
+      rosterAvailable,
+      avatarAvailable:
+        rosterAvailable && members.some((person) => person.avatarVersion !== undefined),
+    }),
+    [
+      profileMembers,
+      openProfile,
+      invalidateMessageProfile,
+      presence.rosterVersion,
+      rosterAvailable,
+      members,
+    ],
+  );
+  const activeProfile =
+    profile?.csrf === state.csrfToken &&
+    (!profile.message ||
+      storedConversations.some(
+        (conversation) => conversation.id === profile.message?.conversationId,
+      ))
+      ? profile
+      : null;
+  const conversations = useMemo(
+    () =>
+      storedConversations.map((conversation) => {
+        const updated = conversation.members.map((person) => {
+          const profile = profileMembers.get(person.id);
+          return profile ? { ...person, displayName: profile.displayName } : person;
+        });
+        const peer =
+          conversation.kind === 'dm' && updated.find((person) => person.id !== state.user.id);
+        return {
+          ...conversation,
+          members: updated,
+          name: peer ? peer.displayName : conversation.name,
+        };
+      }),
+    [storedConversations, profileMembers, state.user.id],
+  );
   const current = conversations.find((conversation) => conversation.id === selected);
   const currentId = current?.id;
   const directory = current?.kind === 'channel' ? 'channels' : 'direct';
@@ -183,15 +258,34 @@ function Community() {
   const reloadVersion = useRef(0);
   const reload = useCallback(async () => {
     const version = ++reloadVersion.current;
-    setRosterAvailable(false);
+    const requestForSession = requestRef.current;
+    const isCurrent = () =>
+      version === reloadVersion.current && requestForSession === requestRef.current;
+    const checkAccess = <T,>(request: Promise<T>) =>
+      request.catch((error: Error & { status?: number }) => {
+        if (isCurrent() && (error.status === 401 || error.status === 403)) {
+          // A denial matters even if another request has already failed this reload.
+          reloadVersion.current++;
+          setConversations([]);
+          setInvites([]);
+          setMembers([]);
+          setRosterAvailable(false);
+          setProfile(null);
+          setSelected(null);
+          setModal(null);
+          setError(error.message);
+          runInBackground(refresh(true));
+        }
+        throw error;
+      });
     try {
       const [data, inbox, people, categories] = await Promise.all([
-        requestRef.current<{ conversations: Conversation[] }>('/conversations'),
-        requestRef.current<{ invitations: Invitation[] }>('/invitations'),
-        requestRef.current<{ users: AuthUser[] }>('/members'),
-        requestRef.current<ChannelCategoryPage>('/channel-categories'),
+        checkAccess(requestForSession<{ conversations: Conversation[] }>('/conversations')),
+        checkAccess(requestForSession<{ invitations: Invitation[] }>('/invitations')),
+        checkAccess(requestForSession<{ users: MemberUser[] }>('/members')),
+        checkAccess(requestForSession<ChannelCategoryPage>('/channel-categories')),
       ]);
-      if (version !== reloadVersion.current) return;
+      if (!isCurrent()) return;
       setConversations(data.conversations);
       setInvites(inbox.invitations);
       setMembers(people.users);
@@ -212,30 +306,22 @@ function Community() {
           )?.id ?? null,
       );
     } catch (e) {
-      if (version !== reloadVersion.current) return;
-      const status = (e as { status?: number }).status;
-      if (status === 401 || status === 403) {
-        setConversations([]);
-        setInvites([]);
-        setMembers([]);
-        setSelected(null);
-        setModal(null);
-      }
-      setError((e as Error).message);
+      if (isCurrent()) setError((e as Error).message);
     }
-  }, []);
+  }, [refresh]);
   const closeConversation = useCallback(
     (id: string) => {
       drafts.current.forget(id);
       setConversations((previous) => previous.filter((conversation) => conversation.id !== id));
       setSelected((previous) => (previous === id ? null : previous));
+      setProfile((previous) => (previous?.message?.conversationId === id ? null : previous));
       runInBackground(reload());
     },
     [reload],
   );
   useEffect(() => {
     runInBackground(reload());
-  }, [reload, presence.rosterVersion]);
+  }, [reload, request, presence.rosterVersion]);
   useEffect(() => {
     if (!socket) return;
     const changed = () => runInBackground(reload());
@@ -485,7 +571,7 @@ function Community() {
         });
     }
   };
-  return (
+  const workspace = (
     <div
       className={
         'shell live-shell' +
@@ -608,6 +694,7 @@ function Community() {
                 !mobile &&
                 !modal &&
                 !switcherOpen &&
+                !activeProfile &&
                 !membersOpen &&
                 (!screenOpen || callChatVisible)
               }
@@ -694,6 +781,25 @@ function Community() {
           }}
         />
       )}
+      {activeProfile && (
+        <ProfileCard
+          key={activeProfile.id + ':' + activeProfile.csrf}
+          id={activeProfile.id}
+          message={activeProfile.message}
+          trigger={activeProfile.trigger}
+          rosterVersion={presence.rosterVersion}
+          close={() => setProfile(null)}
+          edit={() => {
+            setProfile(null);
+            if (membersOpen) {
+              dismissActivity();
+              openSettings('account', activityTrigger.current ?? undefined);
+            } else {
+              openSettings('account', activeProfile.trigger);
+            }
+          }}
+        />
+      )}
       {modal && (
         <ConversationDialog
           modal={modal}
@@ -713,5 +819,8 @@ function Community() {
         />
       )}
     </div>
+  );
+  return (
+    <CommunityProfiles.Provider value={communityProfiles}>{workspace}</CommunityProfiles.Provider>
   );
 }

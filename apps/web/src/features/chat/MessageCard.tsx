@@ -1,13 +1,14 @@
 import { runInBackground } from '../../shared/background';
-import { memo, useCallback, useRef, useState } from 'react';
+import { memo, useCallback, useContext, useRef, useState } from 'react';
 import { MoreHorizontal, Reply, Pin, Pencil } from 'lucide-react';
 import type { ChatMessage, MessageReference, ChannelReference } from '@tricord/shared';
-import { Avatar } from '@tricord/ui';
+import { ProfileAvatar } from '../../shared/profile-avatar';
 import { MessageBody } from './MessageBody';
 import { GifPreviews } from './GifPreviews';
 import { MessageMenu, type MessageMenuAction } from './MessageMenu';
 import type { NavigateToChannel } from './channel-references';
 import { EmojiGlyph, EmojiText } from '../../shared/emoji/EmojiText';
+import { HistoricalAuthors, useCommunityProfiles } from '../../shared/community-profiles';
 
 const shortTime = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
 const fullTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'full', timeStyle: 'short' });
@@ -67,6 +68,10 @@ export const MessageCard = memo(function MessageCard({
   channels?: ChannelReference[];
   onChannel?: NavigateToChannel;
 }) {
+  const profiles = useCommunityProfiles();
+  const historicalAuthors = useContext(HistoricalAuthors);
+  const author =
+    profiles?.members.get(item.author.id) ?? historicalAuthors?.get(item.author.id) ?? item.author;
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
@@ -165,7 +170,7 @@ export const MessageCard = memo(function MessageCard({
         data-highlighted={highlighted}
         data-reply-target={replyTarget}
         tabIndex={0}
-        aria-label={'Message from ' + item.author.displayName + ' @' + item.author.username}
+        aria-label={'Message from ' + author.displayName + ' @' + author.username}
         onContextMenu={(event) => {
           if (event.target instanceof Element && event.target.closest('a,textarea,input')) return;
           event.preventDefault();
@@ -184,14 +189,40 @@ export const MessageCard = memo(function MessageCard({
       >
         {!grouped && (
           <span className="chat-message-avatar" aria-hidden="true">
-            <Avatar>{[...item.author.displayName][0] ?? '?'}</Avatar>
+            <ProfileAvatar
+              name={author.displayName}
+              id={author.id}
+              message={
+                profiles?.members.has(author.id)
+                  ? undefined
+                  : { conversationId: item.conversationId, messageId: item.id }
+              }
+              lazy
+            />
           </span>
         )}
         {!grouped && (
           <div className="chat-message-author">
             <div className="chat-author-name">
-              <strong title={item.author.displayName}>
-                <EmojiText text={item.author.displayName} />
+              <strong title={author.displayName}>
+                {profiles ? (
+                  <button
+                    type="button"
+                    className="chat-author-profile"
+                    aria-label={'View profile for ' + author.displayName + ' @' + author.username}
+                    aria-haspopup="dialog"
+                    onClick={(event) =>
+                      profiles.open(author, event.currentTarget, {
+                        conversationId: item.conversationId,
+                        messageId: item.id,
+                      })
+                    }
+                  >
+                    <EmojiText text={author.displayName} />
+                  </button>
+                ) : (
+                  <EmojiText text={author.displayName} />
+                )}
               </strong>
               {item.author.id === userId && <small>You</small>}
             </div>

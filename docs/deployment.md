@@ -76,6 +76,8 @@ PostgreSQL 5432, API 3001 and LiveKit control 7880 have no published host port. 
 
 The private frontend subnet is `172.30.241.0/28`, with proxy `.2` and app `.3`. Check it does not overlap existing host/VPN routes. If changing it, update the Compose addresses and generated `TRUST_PROXY_ADDRESS` together before the first deployment. The API trusts only that immediate peer; Nginx replaces forwarding headers with the real client address. Existing HTTP and socket budgets stay enabled.
 
+Profile picture uploads require the exact `/api/account/profile/avatar` location from the matching [proxy template](../infrastructure/hosting/nginx.conf.template). Its 5,136 KiB request limit covers the 5 MiB image and multipart fields. Other API paths retain their 16 KiB limit. Existing installations should carry those location and shared proxy settings into their runtime `nginx.conf`, preserving the configured host and certificates. Validate and reload the updated proxy configuration through the site's normal deployment procedure. Profile pictures are included in PostgreSQL backups.
+
 On each host, place a reviewed, published commit's operator files in `/opt/tricord/releases/FULL_COMMIT_SHA`. CI normally transfers `scripts/hosting` and `infrastructure/hosting` there. The first bootstrap needs those files installed manually from the same reviewed commit. Do not put a Git working copy or secrets in the container image.
 
 Generate the runtime files **on that host**, as root. Its parent directory must already exist. Replace the placeholders; the example IP must be the host's actual routable IPv4:

@@ -40,6 +40,8 @@ import {
 import { deliverMessage } from './message-send';
 import { EmojiText } from '../../shared/emoji/EmojiText';
 import { trackMessageReading } from './message-reading';
+import { HistoricalAuthors, useCommunityProfiles } from '../../shared/community-profiles';
+import { useHistoricalAuthors } from './use-historical-authors';
 import {
   checkTimelinePosition,
   settlePendingJump,
@@ -65,6 +67,7 @@ export function Messages({
   onChannel: NavigateToChannel;
 }) {
   const { state, request, socket, connected } = useAuth();
+  const invalidateMessageProfile = useCommunityProfiles()?.invalidateMessageProfile;
   const storedDraft = useSyncExternalStore(
     useCallback(
       (listener) => drafts.subscribe(conversation.id, listener),
@@ -331,6 +334,8 @@ export function Messages({
                   '&limit=100',
               );
               if (!alive.current || version !== loadVersion.current) return;
+              for (const item of page.messages)
+                if (item.deleted) invalidateMessageProfile?.(conversation.id, item.id);
               checkPosition();
               setItems((previous) => {
                 const merged = mergeMessages(
@@ -379,7 +384,7 @@ export function Messages({
       running.current = null;
     });
     return running.current;
-  }, [conversation.id, drafts, onAccessLost, checkPosition]);
+  }, [conversation.id, drafts, onAccessLost, checkPosition, invalidateMessageProfile]);
   useEffect(() => {
     alive.current = true;
     runInBackground(synchronize());
@@ -571,13 +576,14 @@ export function Messages({
             : undefined,
       );
       if (!alive.current) return;
+      if (data.message.deleted) invalidateMessageProfile?.(conversation.id, item.id);
       setItems((previous) => mergeMessages(previous, [data.message], false));
       if (drafts.get(conversation.id)?.replyToId === item.id) {
         if (data.message.deleted) cancelReply();
         else setReply(data.message);
       }
     },
-    [path, drafts, conversation.id, cancelReply],
+    [path, drafts, conversation.id, cancelReply, invalidateMessageProfile],
   );
   async function latest() {
     loadVersion.current++;
@@ -610,6 +616,11 @@ export function Messages({
     if (panel?.kind === 'pins') pinsButton.current?.focus({ preventScroll: true });
   }, [panel?.kind]);
   const visibleItems = useMemo(() => items.filter((item) => !item.deleted), [items]);
+  const profileWitnesses = useMemo(
+    () => (reply ? [...visibleItems, reply] : visibleItems),
+    [visibleItems, reply],
+  );
+  const historicalAuthors = useHistoricalAuthors(conversation.id, profileWitnesses);
   const legacyHistory = useMemo(() => items.some((item) => item.featureVersion === 1), [items]);
   const replyTargetId = reply?.id;
   const messageRows = useMemo(
@@ -660,7 +671,7 @@ export function Messages({
       onChannel,
     ],
   );
-  return (
+  const workspace = (
     <div className="chat-workspace">
       <div className="chat-tools">
         <button
@@ -834,5 +845,8 @@ export function Messages({
         </div>
       </div>
     </div>
+  );
+  return (
+    <HistoricalAuthors.Provider value={historicalAuthors}>{workspace}</HistoricalAuthors.Provider>
   );
 }

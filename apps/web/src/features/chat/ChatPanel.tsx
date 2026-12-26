@@ -1,5 +1,5 @@
 import { runInBackground } from '../../shared/background';
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   ChatMessage,
   Conversation,
@@ -11,6 +11,10 @@ import { CircleAlert, Pin, MessageSquare, RefreshCw, X, ArrowUpRight } from 'luc
 import { useAuth } from '../account';
 import { MessageCard } from './MessageCard';
 import type { NavigateToChannel } from './channel-references';
+import { HistoricalAuthors } from '../../shared/community-profiles';
+import { useHistoricalAuthors } from './use-historical-authors';
+
+const noMessages: ChatMessage[] = [];
 
 export type OpenChatPanel = { kind: 'pins' } | { kind: 'thread'; anchorId: string };
 type PanelView =
@@ -130,7 +134,13 @@ export const ChatPanel = memo(function ChatPanel({
     heading.current?.focus({ preventScroll: true });
     runInBackground(load(cursor));
   }
-  return (
+  const profileWitnesses = useMemo(() => {
+    if (view.phase !== 'loaded') return noMessages;
+    const root = 'root' in view.page ? view.page.root : null;
+    return root ? [root, ...view.page.messages] : view.page.messages;
+  }, [view]);
+  const historicalAuthors = useHistoricalAuthors(conversation.id, profileWitnesses);
+  const content = (
     <aside
       id={'chat-panel-' + conversation.id}
       className="chat-feature-panel"
@@ -227,5 +237,8 @@ export const ChatPanel = memo(function ChatPanel({
         </div>
       )}
     </aside>
+  );
+  return (
+    <HistoricalAuthors.Provider value={historicalAuthors}>{content}</HistoricalAuthors.Provider>
   );
 });

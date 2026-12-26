@@ -1,5 +1,4 @@
 import { runInBackground } from '../shared/background';
-import { singleFlight } from '../shared/single-flight';
 import { CallProvider } from './CallProvider';
 import { VerifiedVoiceSessions } from '../features/voice/composition';
 import type { ApprovedVoiceSession } from '../features/voice/contracts';
@@ -15,12 +14,58 @@ import {
 export { useAuth, api } from '../features/account';
 import { screenSocketFactory } from '../features/screen-sharing/composition';
 import type { ScreenApplication } from '../features/screen-sharing/contracts';
-import { useCallback, useMemo, useRef, useEffect, useState, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { io, type Socket } from 'socket.io-client';
 import type { AuthState, ServerToClientEvents, ClientToServerEvents } from '@tricord/shared';
 import type { ApiClientPath, ApiMethodForPath, ApiRequestBodyFor } from '@tricord/shared';
 import { ShieldCheck } from 'lucide-react';
 import { FeatureBoundary } from '../shared/FeatureBoundary';
+import { createPortal } from 'react-dom';
+
+function SettingsPortal({ children }: { children: ReactNode }) {
+  const [host] = useState(() => document.createElement('div'));
+  useLayoutEffect(() => {
+    let lastFocused: HTMLElement | null = null;
+    function rememberFocus(event: FocusEvent) {
+      if (event.target instanceof HTMLElement) lastFocused = event.target;
+    }
+    function syncFullscreen() {
+      const parent = document.fullscreenElement ?? document.body;
+      if (host.parentNode === parent) return;
+      const active = document.activeElement;
+      // Fullscreen can clear focus before it dispatches fullscreenchange.
+      const focused = active === document.body ? lastFocused : active;
+      // Move the host so React keeps the account form and its draft mounted.
+      if (host.isConnected && typeof parent.moveBefore === 'function') {
+        parent.moveBefore(host, null);
+      } else {
+        parent.append(host);
+      }
+      if (focused instanceof HTMLElement && host.contains(focused)) {
+        if (document.activeElement !== focused) focused.focus({ preventScroll: true });
+        focused.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      }
+    }
+    syncFullscreen();
+    host.addEventListener('focusin', rememberFocus);
+    document.addEventListener('fullscreenchange', syncFullscreen);
+    return () => {
+      document.removeEventListener('fullscreenchange', syncFullscreen);
+      host.removeEventListener('focusin', rememberFocus);
+      host.remove();
+    };
+  }, [host]);
+  return createPortal(children, host);
+}
+
 export function AuthRoot({
   children,
   screenApplication,
@@ -70,37 +115,50 @@ export function AuthRoot({
     setState(next);
   }
   const refresh = useMemo(() => {
-    let flight: { generation: number; run: () => Promise<void> } | undefined;
-    return () => {
+    let flight: { generation: number; promise: Promise<void>; repeat: boolean } | undefined;
+    return (afterChange = false) => {
       if (!mounted.current) return Promise.resolve();
       const started = generation.current;
-      if (flight?.generation === started) return flight.run();
-      const run = singleFlight(async () => {
+      if (flight?.generation === started) {
+        if (afterChange) flight.repeat = true;
+        return flight.promise;
+      }
+      const work = { generation: started, promise: Promise.resolve(), repeat: false };
+      flight = work;
+      work.promise = (async () => {
         setRefreshing(true);
-        try {
-          const next = await apiContract('/auth/me', 'GET');
-          if (started === generation.current && logoutGeneration.current !== started) {
-            acceptVerified(next);
-            setRefreshError('');
-          }
-        } catch (error) {
-          if (started === generation.current) {
-            if ((error as { status?: number }).status === 401) {
-              acceptVerified(null);
-              setSettings(null);
+        do {
+          work.repeat = false;
+          try {
+            const next = await apiContract('/auth/me', 'GET');
+            if (
+              !work.repeat &&
+              started === generation.current &&
+              logoutGeneration.current !== started
+            ) {
+              acceptVerified(next);
               setRefreshError('');
-            } else if (logoutGeneration.current !== started && !knownSignedOut.current)
-              setRefreshError('Could not check your account. Check your connection and try again.');
+            }
+          } catch (error) {
+            if (!work.repeat && started === generation.current) {
+              if ((error as { status?: number }).status === 401) {
+                acceptVerified(null);
+                setSettings(null);
+                setRefreshError('');
+              } else if (logoutGeneration.current !== started && !knownSignedOut.current)
+                setRefreshError(
+                  'Could not check your account. Check your connection and try again.',
+                );
+            }
           }
-        } finally {
-          if (started === generation.current) {
-            setLoading(false);
-            setRefreshing(false);
-          }
+        } while (work.repeat && started === generation.current);
+        if (flight === work) flight = undefined;
+        if (started === generation.current) {
+          setLoading(false);
+          setRefreshing(false);
         }
-      });
-      flight = { generation: started, run };
-      return run();
+      })();
+      return work.promise;
     };
   }, []);
   const broadcast = () => {
@@ -113,7 +171,7 @@ export function AuthRoot({
     const lifetimeSessions = sessions.current;
     runInBackground(refresh());
     const channel = new BroadcastChannel('tricord-account');
-    channel.onmessage = () => runInBackground(refresh());
+    channel.onmessage = () => runInBackground(refresh(true));
     const focus = () => runInBackground(refresh());
     const suspend = () => {
       lifetimeSessions.invalidate();
@@ -151,19 +209,19 @@ export function AuthRoot({
     socket.on('connect', () => {
       socket.emit('connection:ping', (value: { ok: boolean }) => setConnected(value.ok));
       // Account changes can occur before the socket joins its notification room.
-      runInBackground(refresh());
+      runInBackground(refresh(true));
     });
     socket.on('account:changed', () => {
-      runInBackground(refresh());
+      runInBackground(refresh(true));
     });
     socket.on('disconnect', (reason) => {
       setConnected(false);
-      runInBackground(refresh());
+      runInBackground(refresh(reason === 'io server disconnect'));
       if (reason === 'io server disconnect' && active) socket.connect();
     });
     socket.on('connect_error', (error) => {
       setConnected(false);
-      if (error.message === 'Sign in required.') runInBackground(refresh());
+      if (error.message === 'Sign in required.') runInBackground(refresh(true));
       if (error.message === 'Authentication unavailable.' && active) {
         clearTimeout(retry);
         retry = setTimeout(() => socket.connect(), 2000);
@@ -335,17 +393,19 @@ export function AuthRoot({
         </div>
       )}
       {settings && (
-        <FeatureBoundary name="Account settings" onClose={() => setSettings(null)}>
-          <AccountPanel
-            key={state.user.id + ':' + state.csrfToken}
-            tab={settings.tab}
-            setTab={(tab) => setSettings((current) => current && { ...current, tab })}
-            returnFocusTo={settings.returnFocusTo}
-            notificationHostRef={setNotificationSettingsHost}
-            voiceHostRef={setVoiceSettingsHost}
-            close={() => setSettings(null)}
-          />
-        </FeatureBoundary>
+        <SettingsPortal>
+          <FeatureBoundary name="Account settings" onClose={() => setSettings(null)}>
+            <AccountPanel
+              key={state.user.id + ':' + state.csrfToken}
+              tab={settings.tab}
+              setTab={(tab) => setSettings((current) => current && { ...current, tab })}
+              returnFocusTo={settings.returnFocusTo}
+              notificationHostRef={setNotificationSettingsHost}
+              voiceHostRef={setVoiceSettingsHost}
+              close={() => setSettings(null)}
+            />
+          </FeatureBoundary>
+        </SettingsPortal>
       )}
     </AuthContext.Provider>
   );

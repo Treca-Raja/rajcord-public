@@ -135,11 +135,42 @@ try {
       (p) => p.tracks.every((t) => t.source === 2),
     ),
   );
-  await b.js("document.querySelector('.voice-member:not([disabled])').click()");
+  const openOwnerVolume = () =>
+    b.js(`[...document.querySelectorAll('.voice-member')].find(button =>
+    button.querySelector('.truncate')?.textContent?.startsWith('Voice owner')).click()`);
+  await openOwnerVolume();
   await b.wait("!!document.querySelector('.voice-participant-popup input')");
   await b.js(
     "(()=>{const slider=document.querySelector('.voice-participant-popup input');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(slider,'0.25');slider.dispatchEvent(new Event('input',{bubbles:true}));slider.dispatchEvent(new Event('change',{bubbles:true}));})()",
   );
+  assert.equal(
+    await a.js(`(async () => {
+      const me = await fetch('/api/auth/me').then(response => response.json());
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 256;
+      const context = canvas.getContext('2d');
+      context.fillStyle = '#3a637e';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      const png = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+      const form = new FormData();
+      form.set('profile', JSON.stringify({
+        displayName: 'Voice owner renamed', bio: '', revision: 0, action: 'replace',
+        crop: { x: 0, y: 0, size: 256 },
+      }));
+      form.set('image', png, 'voice-avatar.png');
+      return (await fetch('/api/account/profile/avatar', {
+        method: 'POST',
+        headers: { 'X-CSRF-Token': me.csrfToken },
+        body: form,
+      })).status;
+    })()`),
+    200,
+  );
+  await b.wait(`document.querySelector('.voice-participant-popup strong')?.textContent==='Voice owner renamed' &&
+    document.querySelector('.voice-participant-popup input')?.value==='0.25' &&
+    [...document.querySelectorAll('.voice-member')].some(button =>
+      button.querySelector('.truncate')?.textContent==='Voice owner renamed' &&
+      button.querySelector('.profile-avatar-image')?.dataset.loaded==='true')`);
   const openOutputSettings = async () => {
     await b.js("document.querySelector('.profile-settings').click()");
     await b.click('Voice & audio');
@@ -283,7 +314,7 @@ try {
   await a.wait("document.querySelector('[data-voice-status]')?.dataset.voiceStatus==='connected'");
   await b.wait("document.querySelector('[data-voice-status]')?.dataset.voiceStatus==='connected'");
   await b.wait("document.querySelectorAll('.voice-members li').length===2");
-  await b.js("(()=>{document.querySelector('.voice-member:not([disabled])').click();})()");
+  await openOwnerVolume();
   await b.wait("!!document.querySelector('.voice-participant-popup input')");
   await b.js(
     "(()=>{const slider=document.querySelector('.voice-participant-popup input');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(slider,'0.25');slider.dispatchEvent(new Event('input',{bubbles:true}));slider.dispatchEvent(new Event('change',{bubbles:true}));})()",
@@ -443,6 +474,7 @@ try {
     'expired reservation recovers with live authentication',
     'both clients recover after API restart',
     'participant volume changes playback',
+    'live profile name and avatar changes preserve participant volume',
     'master voice output defaults to 100% and doubles received PCM at 200%',
     'master zero silences and 100% restores unity gain',
     'boost preserves exact speakers, participant attenuation and capture count',

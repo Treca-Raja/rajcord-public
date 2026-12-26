@@ -35,8 +35,21 @@ export const authContracts = [
   ),
   contract('DELETE', '/account/sessions/:id', s.ok),
   contract('PATCH', '/account', s.ok, { body: s.request.account }),
+  contract('GET', '/members/:id/profile', s.requestObject({ profile: s.profile })),
+  contract('PATCH', '/account/profile', s.requestObject({ profile: s.profile }), {
+    body: s.requestObject({ displayName: s.text, bio: s.text, revision: s.count }),
+  }),
+  contract(
+    'POST',
+    '/account/profile/avatar',
+    s.requestObject({
+      profile: s.profile,
+      avatarVersion: s.nullable(s.avatarVersion),
+    }),
+  ),
+  contract('GET', '/members/:id/avatar', s.avatarImage, { query: s.avatarQuery }),
   contract('POST', '/account/password', s.ok, { body: s.request.password }),
-  contract('GET', '/members', s.object({ users: s.array(s.user) })),
+  contract('GET', '/members', s.object({ users: s.array(s.member) })),
   contract('GET', '/admin/accounts', s.object({ users: s.array(s.user) })),
   contract(
     'GET',

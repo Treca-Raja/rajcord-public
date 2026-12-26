@@ -39,6 +39,7 @@ import type { ScreenControls } from './screen-call';
 import type { VoiceChannel } from '../voice/contracts';
 import { StreamTile, ParticipantTile } from './ScreenCallTiles';
 import { ParticipantVolume } from '../../shared/ParticipantVolume';
+import { useCommunityProfiles } from '../../shared/community-profiles';
 import './styles.css';
 
 const encoderLabels: Record<ObsEncoder, string> = {
@@ -200,7 +201,15 @@ function ConnectedScreenPanel({
   const settingsToggle = useRef<HTMLButtonElement>(null);
   const settingsTrigger = useRef<HTMLButtonElement | null>(null);
   const previousShareCount = useRef(state.shares.length);
-  const participants = useMemo(() => call?.voice.participants ?? [], [call?.voice.participants]);
+  const profileMembers = useCommunityProfiles()?.members;
+  const participants = useMemo(
+    () =>
+      call?.voice.participants.map((person) => {
+        const name = profileMembers?.get(person.id)?.displayName;
+        return name && name !== person.name ? { ...person, name } : person;
+      }) ?? [],
+    [call?.voice.participants, profileMembers],
+  );
   const watchedShare = state.shares.find((item) => item.id === state.watching);
   const activeShare = watchedShare ?? state.shares.find((item) => item.id === state.ownShareId);
   const activePublisher = activeShare

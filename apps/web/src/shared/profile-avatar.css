@@ -1,0 +1,16 @@
+.avatar:has(> .profile-avatar-image),
+.voice-member-avatar:has(> .profile-avatar-image) {
+  position: relative;
+}
+.profile-avatar-image {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  object-fit: cover;
+  opacity: 0;
+}
+.profile-avatar-image[data-loaded='true'] {
+  opacity: 1;
+}

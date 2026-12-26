@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { ChevronDown, ChevronRight, Settings2, X } from 'lucide-react';
-import { Avatar } from '@tricord/ui';
+import { ChevronDown, ChevronRight, Settings2, UserRound, X } from 'lucide-react';
+import { useCommunityProfiles } from '../../shared/community-profiles';
+import { ProfileAvatar } from '../../shared/profile-avatar';
 import type { AuthUser, Conversation, PresenceSnapshot } from '@tricord/shared';
 import { groupPresence, type RosterMember } from './presence-state';
 
@@ -31,6 +32,7 @@ export function MemberPanel({
   settings: () => void;
   retry: () => void;
 }) {
+  const profiles = useCommunityProfiles();
   const privateConversation = !!conversation && conversation.kind !== 'channel';
   const [view, setView] = useState<'participants' | 'community'>(
     privateConversation ? 'participants' : 'community',
@@ -74,6 +76,7 @@ export function MemberPanel({
     const previous = document.activeElement as HTMLElement | null;
     panel.current?.querySelector<HTMLButtonElement>('button')?.focus();
     const key = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || document.querySelector('.profile-dialog[open]')) return;
       if (event.key === 'Escape') {
         event.preventDefault();
         closeRef.current();
@@ -106,30 +109,46 @@ export function MemberPanel({
   const ready = !!snapshot && rosterAvailable;
   function row(person: RosterMember, presence: string) {
     return (
-      <button
-        className="member member-button"
-        key={person.id}
-        data-member-id={person.id}
-        data-presence={presence}
-        onClick={() => contact(person.id)}
-        disabled={person.id === userId || person.status !== 'approved'}
-      >
-        <span className="roster-avatar" aria-hidden="true">
-          <Avatar>{person.displayName.slice(0, 1)}</Avatar>
-          <i className={'presence-dot ' + presence} />
-        </span>
-        <div className="member-identity">
-          <strong title={person.displayName}>{person.displayName}</strong>
-          <small title={'@' + person.username}>
-            @{person.username}
-            {person.id === userId ? ' · You' : ''}
-            {conversation?.managerId === person.id ? ' · Group manager' : ''}
-          </small>
-          <small className="sr-only">
-            {presence === 'online' ? 'Online' : presence === 'offline' ? 'Offline' : 'Unavailable'}
-          </small>
-        </div>
-      </button>
+      <div key={person.id} className="member-profile-row">
+        <button
+          className="member member-button"
+          data-member-id={person.id}
+          data-presence={presence}
+          onClick={() => contact(person.id)}
+          disabled={person.id === userId || person.status !== 'approved'}
+        >
+          <span className="roster-avatar" aria-hidden="true">
+            <ProfileAvatar name={person.displayName} id={person.id} lazy />
+            <i className={'presence-dot ' + presence} />
+          </span>
+          <div className="member-identity">
+            <strong title={person.displayName}>{person.displayName}</strong>
+            <small title={'@' + person.username}>
+              @{person.username}
+              {person.id === userId ? ' · You' : ''}
+              {conversation?.managerId === person.id ? ' · Group manager' : ''}
+            </small>
+            <small className="sr-only">
+              {presence === 'online'
+                ? 'Online'
+                : presence === 'offline'
+                  ? 'Offline'
+                  : 'Unavailable'}
+            </small>
+          </div>
+        </button>
+        {profiles?.members.has(person.id) && (
+          <button
+            type="button"
+            className="member-profile-button"
+            aria-haspopup="dialog"
+            aria-label={'View profile for ' + person.displayName + ' @' + person.username}
+            onClick={(event) => profiles.open(person, event.currentTarget)}
+          >
+            <UserRound size={16} aria-hidden="true" />
+          </button>
+        )}
+      </div>
     );
   }
   return (

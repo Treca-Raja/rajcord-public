@@ -80,3 +80,7 @@
     animation: none;
   }
 }
+
+.voice-participant-popup .secondary {
+  margin-top: 8px;
+}

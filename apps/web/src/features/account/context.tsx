@@ -19,7 +19,7 @@ export type AuthContextValue = {
     body?: ApiRequestBodyFor<Path, Method>,
     signal?: AbortSignal,
   ) => Promise<ApiResponseFor<Path, Method>>;
-  refresh: () => Promise<void>;
+  refresh: (afterChange?: boolean) => Promise<void>;
   logout: () => Promise<void>;
   openSettings: (tab?: SettingsTab, returnFocusTo?: HTMLElement) => void;
   notificationSettingsHost: HTMLDivElement | null;

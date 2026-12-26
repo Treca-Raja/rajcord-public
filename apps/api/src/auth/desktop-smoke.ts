@@ -186,7 +186,7 @@ try {
       'pending restriction',
       'real-time approval',
       'approved socket',
-      'account settings',
+      'account settings and persistent avatar/profile editor and card',
       'logout',
       'minimize retains temporary session',
       'full quit revokes temporary session',

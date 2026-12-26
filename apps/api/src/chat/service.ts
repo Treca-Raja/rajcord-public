@@ -640,6 +640,46 @@ export class ChatService {
       };
     });
   }
+  async messageAuthors(token: string, id: string, messageIds: string[]) {
+    return this.run(token, async (db, viewer) => {
+      const conversation = await this.access(db, viewer.id, id);
+      const { rows } = await db.query<{
+        id: string;
+        username: string;
+        displayName: string;
+        bio: string;
+        revision: number;
+      }>(
+        `SELECT DISTINCT u.id,u.username,u.display_name AS "displayName",u.bio,u.profile_revision AS revision
+         FROM messages m JOIN users u ON u.id=m.author_id
+         JOIN sessions s ON s.user_id=$2 AND s.token_hash=$5
+         JOIN users reader ON reader.id=s.user_id
+         WHERE m.id=ANY($1::uuid[]) AND m.conversation_id=$3 AND m.deleted_at IS NULL
+           AND reader.status='approved' AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp()
+           AND ($4='channel' OR ${visible})`,
+        [messageIds, viewer.id, id, conversation.kind, digest(token)],
+      );
+      return rows;
+    });
+  }
+  async authorAvatar(token: string, id: string, messageId: string, version: number | null) {
+    const viewer = approved(await identity(this.pool, token));
+    const { rows } = await this.pool.query<{ image: Buffer }>(
+      `SELECT a.image FROM messages m JOIN conversations c ON c.id=m.conversation_id
+       JOIN profile_avatars a ON a.user_id=m.author_id
+       JOIN sessions s ON s.id=$4 JOIN users u ON u.id=s.user_id
+       WHERE m.id=$1 AND c.id=$3 AND m.deleted_at IS NULL
+         AND u.id=$2 AND u.status='approved' AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp()
+         AND ($5::integer IS NULL OR a.version=$5)
+         AND (c.kind='channel' OR (
+           EXISTS(SELECT 1 FROM memberships active WHERE active.conversation_id=c.id
+             AND active.user_id=$2 AND active.end_seq IS NULL) AND ${visible}
+         ))`,
+      [messageId, viewer.user.id, id, viewer.sessionId, version],
+    );
+    if (!rows[0]) throw new HttpError(404, 'This avatar is unavailable.');
+    return rows[0].image;
+  }
   async one(token: string, id: string, messageId: string, includeDeleted = false) {
     return this.run(token, async (db, user) => {
       const c = await this.access(db, user.id, uuid(id));

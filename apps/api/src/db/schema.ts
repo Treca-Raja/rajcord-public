@@ -13,6 +13,7 @@ import {
   uniqueIndex,
   check,
   foreignKey,
+  customType,
 } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 export const approvalStatus = pgEnum('approval_status', [
@@ -28,10 +29,27 @@ export const users = pgTable(
     id: uuid('id').defaultRandom().primaryKey(),
     username: varchar('username', { length: 32 }).notNull().unique(),
     displayName: varchar('display_name', { length: 80 }).notNull(),
+    bio: varchar('bio', { length: 280 }).default('').notNull(),
+    profileRevision: integer('profile_revision').default(0).notNull(),
     status: approvalStatus('status').default('pending').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [uniqueIndex('users_username_lower_unique').on(sql`lower(${table.username})`)],
+);
+const bytea = customType<{ data: Buffer }>({ dataType: () => 'bytea' });
+export const profileAvatars = pgTable(
+  'profile_avatars',
+  {
+    userId: uuid('user_id')
+      .primaryKey()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    version: integer('version').notNull(),
+    image: bytea('image').notNull(),
+  },
+  (table) => [
+    check('profile_avatar_version_positive', sql`${table.version}>0`),
+    check('profile_avatar_image_size', sql`octet_length(${table.image}) BETWEEN 1 AND 131072`),
+  ],
 );
 export const credentials = pgTable('credentials', {
   userId: uuid('user_id')
