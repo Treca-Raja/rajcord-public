@@ -77,7 +77,19 @@ export function ProfileCard({
   useLayoutEffect(() => {
     const dialog = panel.current;
     dialog?.showModal();
+    function raiseInFullscreen() {
+      if (!document.fullscreenElement || !dialog?.open) return;
+      const focused = document.activeElement;
+      // Entering fullscreen puts the stream above an already open dialog in the top layer.
+      dialog.close();
+      dialog.showModal();
+      if (focused instanceof HTMLElement && dialog.contains(focused)) {
+        focused.focus({ preventScroll: true });
+      }
+    }
+    document.addEventListener('fullscreenchange', raiseInFullscreen);
     return () => {
+      document.removeEventListener('fullscreenchange', raiseInFullscreen);
       dialog?.close();
       if (!editing.current && trigger.isConnected) trigger.focus({ preventScroll: true });
     };
@@ -164,7 +176,6 @@ export function ProfileCard({
         )}
       </div>
     </dialog>,
-    // showModal places the dialog in the browser's top layer, including in fullscreen.
     document.body,
   );
 }

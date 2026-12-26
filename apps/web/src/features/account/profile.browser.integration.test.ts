@@ -124,7 +124,7 @@ function Fixture() {
   f.advanceRoster = () => setRosterVersion(version => version+1);
   return h(AuthContext.Provider,{value:auth},
     h('button',{id:'settings-trigger',onClick:() => setSettings(true)},'Open settings'),
-    h('div',{id:'fullscreen-target'},
+    h('div',{id:'fullscreen-target',style:{background:'#1b2938'}},
       h('button',{id:'profile-trigger',onClick:event => setTrigger(event.currentTarget)},'Open peer profile'),
     ),
     settings && h(AccountPanel,{close:() => setSettings(false),tab,setTab,notificationHostRef:() => {},voiceHostRef:() => {}}),
@@ -570,7 +570,10 @@ it('keeps an open profile visible and focused across native fullscreen transitio
       await browser.js(trigger + '.focus()');
       await pressKey(browser, 'Enter');
       await browser.wait(`profileFixture.peerReads.length===${read}`);
-      await browser.js(`void (profileFixture.dialog=document.querySelector('${card}'))`);
+      await browser.js(`(() => {
+        const dialog=profileFixture.dialog=document.querySelector('${card}');
+        dialog.style.backgroundColor='rgb(230,19,172)';
+      })()`);
     };
     const check = async (read: number, closeKey: 'Enter' | 'Escape') => {
       await browser.js(`profileFixture.respondToPeer(${read - 1},'Visible profile',1)`);
@@ -590,6 +593,26 @@ it('keeps an open profile visible and focused across native fullscreen transitio
           };
         })()`),
       ).toEqual({ sameDialog: true, modal: true, focused: true, visible: true });
+      // A covered modal can still win hit testing. Sample the painted dialog padding.
+      await browser.js(
+        'new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))',
+      );
+      const { data } = await browser.call('Page.captureScreenshot', { format: 'png' });
+      expect(
+        await browser.js(`(async () => {
+          const rect=profileFixture.dialog.getBoundingClientRect();
+          const image=new Image();
+          image.src=${JSON.stringify(`data:image/png;base64,${data}`)};
+          await image.decode();
+          const x=Math.floor((rect.x+rect.width/2)*image.width/innerWidth);
+          const y=Math.floor((rect.y+8)*image.height/innerHeight);
+          const canvas=document.createElement('canvas');
+          canvas.width=canvas.height=1;
+          const context=canvas.getContext('2d');
+          context.drawImage(image,-x,-y);
+          return Array.from(context.getImageData(0,0,1,1).data);
+        })()`),
+      ).toEqual([230, 19, 172, 255]);
       await pressKey(browser, closeKey);
       await browser.wait(
         `!document.querySelector('${card}') && document.activeElement===${trigger}`,
