@@ -1,4 +1,5 @@
 import { Type } from '@sinclair/typebox';
+import { PROFILE_AUTHOR_BATCH_LIMIT } from '../profile.js';
 import * as s from './schemas.js';
 import { contract } from './route.js';
 
@@ -28,6 +29,28 @@ export const chatContracts = [
     status: 201,
   }),
   contract('GET', '/conversations/:id', s.object({ conversation: s.conversation })),
+  contract('GET', '/conversations/:id/messages/:messageId/author-avatar', s.avatarImage, {
+    query: s.avatarQuery,
+  }),
+  contract(
+    'GET',
+    '/conversations/:id/messages/:messageId/author-profile',
+    s.requestObject({ profile: s.profile }),
+  ),
+  contract(
+    'POST',
+    '/conversations/:id/author-identities',
+    s.requestObject({
+      authors: s.array(
+        s.requestObject({ id: s.nonempty, username: s.nonempty, displayName: s.text }),
+      ),
+    }),
+    {
+      body: s.requestObject({
+        messageIds: Type.Array(s.uuid, { minItems: 1, maxItems: PROFILE_AUTHOR_BATCH_LIMIT }),
+      }),
+    },
+  ),
   contract('PATCH', '/conversations/:id', s.object({ conversation: s.conversation }), {
     body: s.request.conversationUpdate,
   }),

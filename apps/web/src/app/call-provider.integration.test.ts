@@ -1872,6 +1872,119 @@ const workspaceScreenFixture = screenUiFixture
     "localStorage.setItem('tricord-notification-prompt:account','seen');\nconst style=document.createElement",
   );
 
+it.each(['conversations', 'members'] as const)(
+  'clears the protected directory and profile when %s fails first during a denied reload',
+  async (first) => {
+    const peer = {
+      id: '72bc418a-ecb2-4cf9-8ad1-97136a64ce64',
+      username: 'profile_peer',
+      displayName: 'Private member',
+      status: 'approved',
+    };
+    const conversation = {
+      id: '34574de2-e085-4e49-af7c-a7e8339fdb79',
+      kind: 'group',
+      name: 'Private group',
+      archived: false,
+      topic: '',
+      category: null,
+      position: 0,
+      metadataRevision: '0',
+      unreadCount: 0,
+      mentionCount: 0,
+      lastReadSeq: '0',
+      activity: '0',
+      managerId: 'account',
+      members: [peer],
+    };
+    const bio = 'Protected profile bio';
+    const app = workspaceScreenFixture
+      .replace(
+        "if(path==='/api/conversations') return response({conversations:[]});",
+        `if(path==='/api/conversations') {
+  if(f.directory) return (f.directory.conversations??=deferred()).promise;
+  return response(${JSON.stringify({ conversations: [conversation] })});
+ }
+ if(String(path).startsWith('/api/conversations/${conversation.id}/messages'))
+  return response({messages:[],nextBefore:null,change:'0',hasMore:false});`,
+      )
+      .replace(
+        "if(path==='/api/members') return response({users:[]});",
+        `if(path==='/api/members') {
+  if(f.directory) return (f.directory.members??=deferred()).promise;
+  return response(${JSON.stringify({ users: [{ ...peer, isOwner: false }] })});
+ }
+ if(path==='/api/members/${peer.id}/profile')
+  return response(${JSON.stringify({
+    profile: {
+      id: peer.id,
+      username: peer.username,
+      displayName: peer.displayName,
+      bio,
+      revision: 1,
+    },
+  })});`,
+      );
+    await mountedFixture(
+      async (browser) => {
+        const group = `[data-conversation-id="${conversation.id}"]`;
+        const directoryRow = `[data-member-id="${peer.id}"]`;
+        const profileDialog = 'dialog[aria-label="Member profile"]';
+        await browser.wait(`!!document.querySelector('${group}')`);
+        await browser.js("document.querySelector('.members-action').click()");
+        await browser.wait(`!!document.querySelector('${directoryRow}')`);
+        await browser.js(
+          `document.querySelector('${directoryRow}').closest('.member-profile-row').querySelector('.member-profile-button').click()`,
+        );
+        await browser.wait(
+          `document.querySelector('${profileDialog} .profile-bio')?.textContent===${JSON.stringify(bio)}`,
+        );
+
+        // Focus checks both the directory and the session. Hold that first verification so it
+        // cannot clear the protected UI itself or be mistaken for the denial-triggered recheck.
+        await browser.js(
+          "fixture.directory={};fixture.holdMe=true;window.dispatchEvent(new Event('focus'))",
+        );
+        await browser.wait(
+          '!!fixture.directory.members && !!fixture.directory.conversations && !!fixture.me',
+        );
+        await browser.js('fixture.focusVerification=fixture.me');
+        const reject = (request: 'conversations' | 'members') =>
+          browser.js(
+            request === 'conversations'
+              ? "fixture.respond(fixture.directory.conversations,{error:'Conversation refresh limited.'},429)"
+              : "fixture.respond(fixture.directory.members,{error:'Member access denied.'},403)",
+          );
+        const waitForClearance = () =>
+          browser.wait(
+            `!document.querySelector('${profileDialog}') && !document.querySelector('${directoryRow}') && !document.querySelector('${group}') && document.querySelector('#workspace-activity')?.textContent.includes('Member list unavailable')`,
+          );
+        await reject(first);
+        if (first === 'members') await waitForClearance();
+        else
+          await browser.wait(
+            "document.querySelector('.notice[role=alert]')?.textContent.includes('Conversation refresh limited.')",
+          );
+        await reject(first === 'conversations' ? 'members' : 'conversations');
+        await waitForClearance();
+        expect(await browser.js('fixture.me===fixture.focusVerification')).toBe(true);
+        expect(await browser.js("!!document.querySelector('.shell')")).toBe(true);
+
+        await browser.js(
+          'fixture.holdMe=true;fixture.respond(fixture.focusVerification,fixture.server)',
+        );
+        await browser.wait('fixture.me!==fixture.focusVerification');
+        await browser.js("fixture.respond(fixture.me,{error:'Sign in required.'},401)");
+        await browser.wait("!!document.querySelector('input[name=username]')");
+        expect(await browser.js('fixture.errors')).toEqual([]);
+      },
+      'approved',
+      app,
+      1440,
+    );
+  },
+);
+
 it('returns focus to the call dock after joining from mobile navigation and to Activity after browsing the call', async () => {
   await mountedFixture(
     async (browser) => {
@@ -3039,16 +3152,71 @@ it('ignores a sign-in response after account verification replaces the sign-in v
   );
 });
 
+it('keeps the account editor draft and keyboard focus across native fullscreen transitions', async () => {
+  await mountedFixture(
+    async (browser) => {
+      const bio = "document.querySelector('.profile-editor [name=bio]')";
+      await browser.call('Page.bringToFront');
+      await browser.wait('!!window.fixture?.auth && !!document.querySelector(".sidebar")');
+      await browser.js("fixture.auth.openSettings('account')");
+      await browser.wait(`${bio}?.value===''`);
+      await browser.js(`fixture.bio=${bio}; fixture.bio.focus()`);
+      await browser.call('Input.insertText', { text: 'Unsaved bio' });
+      await browser.js('fixture.bio.setSelectionRange(0,7)');
+
+      const checkEditor = async () => {
+        await browser.js(
+          'new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))',
+        );
+        await browser.js('fixture.auth.refresh()');
+        expect(
+          await browser.js(`(() => {
+            const field=${bio};
+            const rect=field?.getBoundingClientRect();
+            return {
+              sameField:field===fixture.bio,
+              focused:field===document.activeElement,
+              visible:!!rect && document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2)===field,
+              value:field?.value,
+              selection:[field?.selectionStart,field?.selectionEnd],
+            };
+          })()`),
+        ).toEqual({
+          sameField: true,
+          focused: true,
+          visible: true,
+          value: 'Unsaved bio',
+          selection: [0, 7],
+        });
+      };
+
+      await browser.js("document.querySelector('.sidebar').requestFullscreen()");
+      await browser.wait("document.fullscreenElement===document.querySelector('.sidebar')");
+      await checkEditor();
+      await browser.js('void (document.body.moveBefore=undefined)');
+      await browser.js('document.exitFullscreen()');
+      await browser.wait('document.fullscreenElement===null');
+      await checkEditor();
+      await browser.call('Input.insertText', { text: 'Edited' });
+      await browser.wait(`${bio}?.value==='Edited bio'`);
+      expect(await browser.js('fixture.errors')).toEqual([]);
+    },
+    'approved',
+    channelFixture.replace(
+      "if(path==='/api/account/sessions')",
+      "if(path==='/api/members/account/profile')return response({profile:{id:'account',username:'fixture',displayName:'Fixture',bio:'',revision:0}}); if(path==='/api/account/sessions')",
+    ),
+  );
+});
+
 it('prevents duplicate settings saves, permits retry, and fences late results after session replacement', async () => {
   await mountedFixture(
     async (browser) => {
       await browser.wait('!!window.fixture?.auth');
       await browser.js("fixture.auth.openSettings('account')");
-      await browser.wait(
-        "!!document.querySelector('.account-content form') && !document.querySelector('.account-content form button').disabled",
-      );
+      await browser.wait("!!document.querySelector('.profile-editor input[name=displayName]')");
       await browser.js(
-        "fixture.save=()=>document.querySelector('.account-content form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));fixture.save();fixture.save()",
+        "fixture.edit=(name)=>{const input=document.querySelector('.profile-editor input[name=displayName]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,name);input.dispatchEvent(new Event('input',{bubbles:true}));};fixture.save=()=>document.querySelector('.profile-editor form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));fixture.edit('New profile');fixture.save();fixture.save()",
       );
       await browser.wait('fixture.accountSaves?.length===1');
       await browser.js(
@@ -3057,13 +3225,17 @@ it('prevents duplicate settings saves, permits retry, and fences late results af
       await browser.wait(
         "document.querySelector('.account-panel [role=alert]')?.textContent.includes('Synthetic save rejected')",
       );
-      await browser.js('fixture.save();fixture.respond(fixture.accountSaves[1],{ok:true})');
-      await browser.wait(
-        "document.body.textContent.includes('Display name saved.') && !document.querySelector('.account-content form button').disabled",
+      await browser.js(
+        "fixture.save();fixture.profile={...fixture.profile,displayName:'New profile',revision:1};fixture.respond(fixture.accountSaves[1],{profile:fixture.profile})",
       );
-      await browser.js("fixture.save();fixture.server=fixture.state('b');fixture.auth.refresh()");
       await browser.wait(
-        "fixture.auth.state.csrfToken==='b' && !document.querySelector('.account-content form button').disabled",
+        "document.body.textContent.includes('Profile saved.') && document.querySelector('.profile-editor input').value==='New profile'",
+      );
+      await browser.js(
+        "fixture.edit('Late profile');fixture.save();fixture.server=fixture.state('b');fixture.auth.refresh()",
+      );
+      await browser.wait(
+        "fixture.auth.state.csrfToken==='b' && !!document.querySelector('.profile-editor input[name=displayName]')",
       );
       await browser.js(
         "fixture.respond(fixture.accountSaves[2],{error:'Obsolete save failure'},503)",
@@ -3080,7 +3252,7 @@ it('prevents duplicate settings saves, permits retry, and fences late results af
     'approved',
     channelFixture.replace(
       "if(path==='/api/account/sessions')",
-      "if(path==='/api/account'){const d=deferred();(f.accountSaves??=[]).push(d);return d.promise;} if(path==='/api/account/sessions')",
+      "if(path==='/api/members/account/profile'){f.profile??={id:'account',username:'fixture',displayName:'Fixture',bio:'',revision:0};return response({profile:f.profile});} if(path==='/api/account/profile'){const d=deferred();(f.accountSaves??=[]).push(d);return d.promise;} if(path==='/api/account/sessions')",
     ),
   );
 });

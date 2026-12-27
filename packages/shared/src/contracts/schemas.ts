@@ -50,6 +50,15 @@ export const user = object({
   status: accountStatus,
   isOwner: Type.Boolean(),
 });
+export const avatarVersion = Type.Integer({ minimum: 1, maximum: 2147483647 });
+export const avatarQuery = requestObject({
+  v: optional(Type.String({ pattern: '^[1-9]\\d{0,9}$' })),
+});
+export const avatarImage = Type.String({ contentMediaType: 'image/webp' });
+export const member = object({
+  ...user.properties,
+  avatarVersion: optional(nullable(avatarVersion)),
+});
 export const auth = object({
   user,
   csrfToken: nonempty,
@@ -81,6 +90,13 @@ export const conversation = object({
   ),
 });
 export const author = object({ id: nonempty, username: nonempty, displayName: text });
+export const profile = requestObject({
+  id: nonempty,
+  username: nonempty,
+  displayName: text,
+  bio: text,
+  revision: count,
+});
 export const reference = Type.Union([
   object({ available: literal(false) }),
   object({

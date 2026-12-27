@@ -1,6 +1,7 @@
 import { useLayoutEffect as useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
+import { useCommunityProfiles } from './community-profiles';
 import './participant-volume.css';
 
 export function ParticipantVolume({
@@ -9,11 +10,14 @@ export function ParticipantVolume({
   close,
   volume,
 }: {
-  participant: { name: string; volume: number };
+  participant: { id: string; name: string; volume: number };
   anchor: HTMLElement;
   close: () => void;
   volume: (value: number) => void;
 }) {
+  const profiles = useCommunityProfiles();
+  const person = profiles?.members.get(participant.id);
+  const name = person?.displayName ?? participant.name;
   const panel = useRef<HTMLDivElement>(null);
   const closeRef = useRef(close);
   closeRef.current = close;
@@ -68,11 +72,11 @@ export function ParticipantVolume({
       ref={panel}
       className="voice-participant-popup"
       role="dialog"
-      aria-label={participant.name + ' voice controls'}
+      aria-label={name + ' voice controls'}
       style={position}
     >
       <div className="voice-popup-heading">
-        <strong>{participant.name}</strong>
+        <strong>{name}</strong>
         <button aria-label="Close user volume" onClick={close}>
           <X size={16} />
         </button>
@@ -80,7 +84,7 @@ export function ParticipantVolume({
       <label>
         User Volume <output>{Math.round(participant.volume * 100)}%</output>
         <input
-          aria-label={'Volume for ' + participant.name}
+          aria-label={'Volume for ' + name}
           type="range"
           min="0"
           max="1"
@@ -89,6 +93,18 @@ export function ParticipantVolume({
           onChange={(event) => volume(Number(event.target.value))}
         />
       </label>
+      {person && profiles && (
+        <button
+          type="button"
+          className="secondary"
+          onClick={() => {
+            close();
+            profiles.open(person, anchor);
+          }}
+        >
+          View profile
+        </button>
+      )}
     </div>,
     document.fullscreenElement ?? document.body,
   );

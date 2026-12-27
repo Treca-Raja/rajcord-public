@@ -87,7 +87,13 @@ For Windows desktop screen sharing, run `pnpm desktop:obs:setup` once to build a
 
 The API uses Node’s watch mode with the existing tsx TypeScript loader. Desktop startup waits up to 30 seconds for Vite and a valid Rajcord API health response, then opens Electron. If startup fails, it names the unavailable service and stops the helpers instead of waiting forever.
 
-The same screens run in the sandboxed Electron renderer. A normal development desktop exit stops its helpers and returns success; actual app/helper failures still fail. Minimize retains the session. Closing a development window quits. Installed Rajcord closes to the tray; **Quit Rajcord** or Ctrl+Q exits and disconnects voice. Temporary sessions are revoked on an orderly online quit and their local cookie is removed. Remembered sessions survive restart for up to 30 days. Settings includes display-name changes, password changes, device revocation and logout.
+The same screens run in the sandboxed Electron renderer. A normal development desktop exit stops its helpers and returns success; actual app/helper failures still fail. Minimize retains the session. Closing a development window quits. Installed Rajcord closes to the tray; **Quit Rajcord** or Ctrl+Q exits and disconnects voice. Temporary sessions are revoked on an orderly online quit and their local cookie is removed. Remembered sessions survive restart for up to 30 days. Settings includes profile editing, password changes, device revocation and logout.
+
+In **Settings → My account → Profile**, approved members can preview and save an 80-character display name and an optional 280-character plain-text About me. Cancel restores the saved values. Saved profiles follow the account across devices. Your username and existing messages keep their identity.
+
+Choose a static PNG, JPEG, or WebP profile picture, adjust the square crop, and save it together with other profile changes. The original can be up to 5 MiB, 16 megapixels and 8,192 pixels on either side. Rajcord stores one 256 × 256 WebP per account in PostgreSQL and includes it in database backups. **Remove** restores the initials avatar when you save. **Cancel** discards the pending crop or removal.
+
+Open a profile from a chat author, the Activity member list, or **View profile** in a voice participant’s controls. The community list shows profiles for approved members. Chat author cards use the message’s current visibility, including the reader’s group membership periods. You can edit your own profile from its card.
 
 ## Rajcord Windows installer
 

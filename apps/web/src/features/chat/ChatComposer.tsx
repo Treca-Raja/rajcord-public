@@ -1,8 +1,10 @@
+import { HistoricalAuthors, useCommunityProfiles } from '../../shared/community-profiles';
 import {
   useEffect,
   useLayoutEffect,
   useRef,
   useState,
+  useContext,
   type FormEvent,
   type KeyboardEvent,
 } from 'react';
@@ -180,6 +182,8 @@ export function ChatComposer({
       event.currentTarget.form?.requestSubmit();
     }
   }
+  const profiles = useCommunityProfiles();
+  const historicalAuthors = useContext(HistoricalAuthors);
   return (
     <div className="chat-composer-controls" ref={controls}>
       {replyLoading && <p role="status">Checking reply target…</p>}
@@ -202,7 +206,11 @@ export function ChatComposer({
       {reply && (
         <div className="reply-target" role="status">
           <span>
-            Replying to {reply.author.displayName} (@{reply.author.username})
+            Replying to{' '}
+            {profiles?.members.get(reply.author.id)?.displayName ??
+              historicalAuthors?.get(reply.author.id)?.displayName ??
+              reply.author.displayName}{' '}
+            (@{reply.author.username})
           </span>
           <span className="truncate">{reply.body}</span>
           <button

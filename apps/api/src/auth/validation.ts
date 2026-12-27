@@ -1,3 +1,5 @@
+import { profileFieldError } from '@tricord/shared';
+
 export class HttpError extends Error {
   constructor(
     public statusCode: number,
@@ -6,6 +8,25 @@ export class HttpError extends Error {
     super(message);
   }
 }
+export function profileEdit(body: Record<string, unknown>) {
+  const { displayName, bio, revision } = body;
+  if (typeof displayName !== 'string') throw new HttpError(400, 'Enter a display name.');
+  if (typeof bio !== 'string') throw new HttpError(400, 'Enter About me as text.');
+  if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0)
+    throw new HttpError(400, 'Invalid profile revision.');
+  const error = profileFieldError(displayName, 'displayName') || profileFieldError(bio, 'bio');
+  if (error) throw new HttpError(400, error);
+  return { displayName: displayName.trim(), bio: bio.trim(), revision };
+}
+
+export function requestedAvatarVersion(value: string | undefined) {
+  if (value === undefined) return null;
+  const version = Number(value);
+  if (!/^[1-9][0-9]{0,9}$/.test(value) || version > 2147483647)
+    throw new HttpError(400, 'Invalid avatar version.');
+  return version;
+}
+
 export function input(value: unknown, allowed: string[]) {
   if (!value || typeof value !== 'object' || Array.isArray(value))
     throw new HttpError(400, 'Invalid request.');

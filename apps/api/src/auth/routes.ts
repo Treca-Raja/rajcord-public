@@ -1,10 +1,20 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Pool } from 'pg';
+import { profileFieldError } from '@tricord/shared';
 import type { Server } from 'socket.io';
 import { AuthService, identity, approved, equal, SESSION_COOKIE, publicUser } from './service.js';
-import { HttpError, input, text, uuid, password } from './validation.js';
+import {
+  HttpError,
+  input,
+  text,
+  uuid,
+  password,
+  profileEdit,
+  requestedAvatarVersion,
+} from './validation.js';
 import { hashPassword, checkPassword } from './password.js';
 import { PasswordRecoveryService } from './password-recovery.js';
+import { registerAvatarUpload } from './avatar-upload.js';
 
 export function registerAuth(
   app: FastifyInstance,
@@ -114,13 +124,63 @@ export function registerAuth(
   app.patch('/api/account', async (req) => {
     const auth = await current(req),
       body = input(req.body, ['displayName']);
-    await pool.query('UPDATE users SET display_name=$1 WHERE id=$2', [
-      text(body.displayName, 1, 80, 'display name'),
-      auth.user.id,
-    ]);
+    const displayName = text(body.displayName, 1, 80, 'display name');
+    const error = profileFieldError(displayName, 'displayName');
+    if (error) throw new HttpError(400, error);
+    await service.saveProfile(auth, displayName);
     notify(auth.user.id);
     return { ok: true };
   });
+  app.get<{ Params: { id: string } }>(
+    '/api/members/:id/profile',
+    { config: authLimit(40) },
+    async (req) => {
+      const auth = approved(await current(req));
+      const { rows } = await pool.query(
+        `SELECT u.id,u.username,u.display_name AS "displayName",u.bio,u.profile_revision AS revision
+         FROM users u JOIN sessions s ON s.id=$2
+         JOIN users viewer ON viewer.id=s.user_id
+         WHERE u.id=$1 AND u.status='approved' AND viewer.status='approved'
+           AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp()`,
+        [uuid(req.params.id), auth.sessionId],
+      );
+      if (!rows[0]) throw new HttpError(404, 'This profile is unavailable.');
+      return { profile: rows[0] };
+    },
+  );
+  app.patch('/api/account/profile', { config: authLimit(20) }, async (req) => {
+    const auth = approved(await current(req));
+    const { displayName, bio, revision } = profileEdit(
+      input(req.body, ['displayName', 'bio', 'revision']),
+    );
+    const profile = await service.saveProfile(auth, displayName, { bio, revision });
+    notify(auth.user.id);
+    return { profile };
+  });
+  app.register(async (child) =>
+    registerAvatarUpload(child, service, current, notify, authLimit(20)),
+  );
+  app.get<{ Params: { id: string }; Querystring: { v?: string } }>(
+    '/api/members/:id/avatar',
+    { config: authLimit(240) },
+    async (req, reply) => {
+      const auth = approved(await current(req));
+      const version = requestedAvatarVersion(req.query.v);
+      const { rows } = await pool.query<{ image: Buffer }>(
+        `SELECT a.image FROM profile_avatars a JOIN users u ON u.id=a.user_id
+         JOIN sessions s ON s.id=$2 JOIN users viewer ON viewer.id=s.user_id
+         WHERE u.id=$1 AND u.status='approved' AND viewer.status='approved'
+           AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp()
+           AND ($3::integer IS NULL OR a.version=$3)`,
+        [uuid(req.params.id), auth.sessionId, version],
+      );
+      if (!rows[0]) throw new HttpError(404, 'This avatar is unavailable.');
+      return reply
+        .header('Cache-Control', 'private, no-store')
+        .type('image/webp')
+        .send(rows[0].image);
+    },
+  );
   app.post('/api/account/password', { config: authLimit(5) }, async (req) => {
     const auth = await current(req),
       body = input(req.body, ['currentPassword', 'newPassword']);
@@ -148,9 +208,12 @@ export function registerAuth(
   app.get('/api/members', { config: authLimit(120) }, async (req) => {
     approved(await current(req));
     const { rows } = await pool.query(
-      "SELECT u.*,EXISTS(SELECT 1 FROM platform WHERE owner_id=u.id) is_owner FROM users u WHERE status='approved' ORDER BY username",
+      `SELECT u.*,a.version avatar_version,EXISTS(SELECT 1 FROM platform WHERE owner_id=u.id) is_owner
+       FROM users u LEFT JOIN profile_avatars a ON a.user_id=u.id WHERE u.status='approved' ORDER BY u.username`,
     );
-    return { users: rows.map(publicUser) };
+    return {
+      users: rows.map((row) => ({ ...publicUser(row), avatarVersion: row.avatar_version })),
+    };
   });
   app.get('/api/admin/accounts', async (req) => {
     const auth = approved(await current(req));

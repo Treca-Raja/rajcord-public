@@ -912,3 +912,29 @@
   color: var(--text-muted);
   line-height: 1.5;
 }
+
+.member-profile-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.member-profile-row .member-button {
+  flex: 1;
+  min-width: 0;
+}
+.member-profile-button {
+  display: grid;
+  place-items: center;
+  min-width: 36px;
+  min-height: 36px;
+  border-radius: var(--radius-control);
+  color: var(--text-secondary);
+}
+.member-profile-button:hover {
+  background: var(--surface-raised);
+  color: var(--text-primary);
+}
+.member-profile-button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}

@@ -1,4 +1,5 @@
 export * from './screen.js';
+export * from './profile.js';
 export * from './screen-signaling.js';
 export * from './desktop-capture.js';
 export * from './capture-authorization.js';
@@ -27,6 +28,9 @@ export interface AuthUser {
   displayName: string;
   status: AccountStatus;
   isOwner: boolean;
+}
+export interface MemberUser extends AuthUser {
+  avatarVersion?: number | null;
 }
 export interface AuthState {
   user: AuthUser;

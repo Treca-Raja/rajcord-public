@@ -1,14 +1,15 @@
 import type { Pool, PoolClient } from 'pg';
 
-/** Run work under the same advisory lock and transaction policy used by auth. */
+/** Run a transaction, using the platform advisory lock by default. */
 export async function withTransaction<T>(
   pool: Pool,
   work: (db: PoolClient) => Promise<T>,
+  { lockPlatform = true }: { lockPlatform?: boolean } = {},
 ): Promise<T> {
   const db = await pool.connect();
   try {
     await db.query('BEGIN');
-    await db.query('SELECT pg_advisory_xact_lock(716204)');
+    if (lockPlatform) await db.query('SELECT pg_advisory_xact_lock(716204)');
     const result = await work(db);
     await db.query('COMMIT');
     return result;

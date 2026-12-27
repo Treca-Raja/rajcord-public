@@ -59,6 +59,8 @@ describe('real PostgreSQL foundation', () => {
       'display_name',
       'status',
       'created_at',
+      'bio',
+      'profile_revision',
     ]);
     expect(snapshot.columns.every((x) => x.is_nullable === 'NO')).toBe(true);
     expect(snapshot.columns.find((x) => x.column_name === 'id')?.column_default).toContain(
@@ -83,7 +85,7 @@ describe('real PostgreSQL foundation', () => {
       'suspended',
       'removed',
     ]);
-    expect(snapshot.journal).toHaveLength(9);
+    expect(snapshot.journal).toHaveLength(11);
     const tables = await database.pool.query(
       "SELECT table_name FROM information_schema.tables WHERE table_schema='public' ORDER BY table_name",
     );
@@ -102,6 +104,7 @@ describe('real PostgreSQL foundation', () => {
       'messages',
       'password_recovery_codes',
       'platform',
+      'profile_avatars',
       'sender_alert_preferences',
       'sessions',
       'users',
@@ -115,6 +118,8 @@ describe('real PostgreSQL foundation', () => {
   it('inserts, reads and deletes only its disposable row through Drizzle', async () => {
     const row = await insert();
     expect(row.status).toBe('pending');
+    expect(row.bio).toBe('');
+    expect(row.profileRevision).toBe(0);
     expect(row.createdAt).toBeInstanceOf(Date);
     expect(await database.db.select().from(users).where(eq(users.id, row.id))).toHaveLength(1);
     await database.db.delete(users).where(eq(users.id, row.id));

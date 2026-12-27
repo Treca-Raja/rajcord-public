@@ -360,12 +360,39 @@ export async function runAuthSmoke(win: BrowserWindow, target: string) {
     }
 
     await js("document.querySelector('button[aria-label=Settings]').click()");
+    await wait("!!document.querySelector('.profile-editor input[name=displayName]')");
+    await js(`(() => {
+      const name = document.querySelector('.profile-editor input[name=displayName]');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(name, 'Verified desktop member');
+      name.dispatchEvent(new Event('input', { bubbles: true }));
+      const bio = document.querySelector('.profile-editor textarea[name=bio]');
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(bio, 'An Electron profile');
+      bio.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
     await wait(
-      "!!document.querySelector('input[name=displayName]')?.form?.querySelector('button:enabled')",
+      "document.querySelector('.profile-editor-preview strong')?.textContent==='Verified desktop member' && document.querySelector('.profile-editor-preview .profile-bio')?.textContent==='An Electron profile'",
     );
-    await fill({ displayName: 'Verified desktop member' });
-    await click('Save name');
-    await wait("document.body.innerText.includes('Display name saved.')");
+    await js(`(async () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 256;
+      const context = canvas.getContext('2d');
+      context.fillStyle = '#543bd1';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      const png = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+      const selection = new DataTransfer();
+      selection.items.add(new File([png], 'electron-avatar.png', { type: 'image/png' }));
+      const input = document.querySelector('.profile-avatar-editor input[type=file]');
+      input.files = selection.files;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await wait(
+      "document.querySelector('.profile-editor-preview .profile-avatar-image')?.dataset.loaded==='true'",
+    );
+    await click('Save profile');
+    await wait("document.body.innerText.includes('Profile saved.')");
+    await wait(
+      "document.querySelector('.profile-identity strong')?.textContent==='Verified desktop member'",
+    );
     await click('Sign out of Rajcord');
     await wait("!!document.querySelector('input[name=username]')");
     await login(false);
@@ -386,7 +413,9 @@ export async function runAuthSmoke(win: BrowserWindow, target: string) {
     );
   } else {
     await wait("!!document.querySelector('[data-connection=connected]')");
-    assert.equal(await js("document.body.innerText.includes('Verified desktop member')"), true);
+    await wait(
+      "document.querySelector('.profile-identity strong')?.textContent==='Verified desktop member'",
+    );
     await wait(
       "document.querySelector('.message-scroll')?.innerText.includes('Electron says hello')",
     );
@@ -394,7 +423,16 @@ export async function runAuthSmoke(win: BrowserWindow, target: string) {
       "document.querySelector('.message-scroll')?.innerText.includes('Reply to Electron')",
     );
     await checkLinks();
-    await js("document.querySelector('button[aria-label=Settings]').click()");
+    await js(`[...document.querySelectorAll('.chat-author-profile')].find(button =>
+      button.textContent === 'Verified desktop member').click()`);
+    await wait(
+      "document.querySelector('.profile-dialog .profile-bio')?.textContent==='An Electron profile'",
+    );
+    await wait(
+      "document.querySelector('.profile-dialog .profile-avatar-image')?.dataset.loaded==='true'",
+    );
+    await click('Edit profile');
+    await wait("document.querySelector('.profile-editor textarea')?.value==='An Electron profile'");
     await wait("!!document.querySelector('[role=dialog]')");
     await click('Sign out of Rajcord');
     await wait("!!document.querySelector('input[name=username]')");

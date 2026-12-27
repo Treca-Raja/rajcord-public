@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { initialize } from './init.mjs';
+import { avatarFixturePng, avatarFixtureSide } from '../avatar-smoke-fixture.mjs';
 
 const image = process.argv[2] ?? 'tricord-server:alpha';
 const project = 'tricord-hosting-test-' + randomBytes(6).toString('hex');
@@ -142,7 +143,7 @@ volumes: !reset {}
   const port = compose(['port', 'proxy', '443']).toString().trim().split(':').at(-1);
   assert.match(port, /^[0-9]+$/);
   const headersFile = path.join(directory, 'headers');
-  const request = (route, extra = []) =>
+  const requestBytes = (route, extra = []) =>
     run('curl', [
       '--fail',
       '--silent',
@@ -159,7 +160,8 @@ volumes: !reset {}
       headersFile,
       ...extra,
       `https://${publicHost}:${port}${route}`,
-    ]).toString();
+    ]);
+  const request = (route, extra) => requestBytes(route, extra).toString();
   phase = 'trusted HTTPS readiness';
   assert.equal(JSON.parse(request('/ready')).database, 'connected');
   assert.match(request('/'), /<title>Rajcord/);
@@ -188,6 +190,98 @@ volumes: !reset {}
   assert.match(headers, /set-cookie:.*; Secure/i);
   assert.match(headers, /set-cookie:.*; HttpOnly/i);
   assert.match(headers, /set-cookie:.*SameSite=Strict/i);
+  phase = 'avatar upload through the HTTPS proxy';
+  compose(['exec', '-T', 'app', 'node', '--input-type=module'], {
+    input: `
+      import {createDatabase} from './dist/db/client.js';
+      import {AuthService} from './dist/auth/service.js';
+      const db = createDatabase(process.env.DATABASE_URL);
+      try { await new AuthService(db.pool).bootstrap('avatar_fixture', 'Avatar Fixture', ${JSON.stringify(password)}); }
+      finally { await db.pool.end(); }
+    `,
+  });
+  const owner = JSON.parse(
+    post('/api/auth/login', {
+      username: 'avatar_fixture',
+      password,
+      remember: false,
+    }),
+  );
+  const cookie = /^set-cookie:\s*(tricord_session=[^;\r\n]+)/im.exec(
+    readFileSync(headersFile, 'utf8'),
+  )?.[1];
+  assert.ok(cookie);
+  const avatarFile = path.join(directory, 'avatar.png');
+  const avatarBytes = avatarFixturePng();
+  assert.ok(avatarBytes.length > 16 * 1024);
+  writeFileSync(avatarFile, avatarBytes);
+  const authenticated = [
+    '--header',
+    `Origin: https://${publicHost}`,
+    '--header',
+    `Cookie: ${cookie}`,
+    '--header',
+    `X-CSRF-Token: ${owner.csrfToken}`,
+  ];
+  const uploadPath = '/api/account/profile/avatar';
+  const avatarPath = `/api/members/${owner.user.id}/avatar`;
+  const saved = JSON.parse(
+    request(uploadPath, [
+      ...authenticated,
+      '--form-string',
+      'profile=' +
+        JSON.stringify({
+          displayName: owner.user.displayName,
+          bio: '',
+          revision: 0,
+          action: 'replace',
+          crop: { x: 0, y: 0, size: avatarFixtureSide },
+        }),
+      '--form',
+      `image=@${avatarFile};type=image/png`,
+    ]),
+  );
+  assert.equal(saved.avatarVersion, 1);
+  const accepted = requestBytes(avatarPath + '?v=1', authenticated);
+  assert.equal(accepted.toString('ascii', 0, 4), 'RIFF');
+  assert.equal(accepted.toString('ascii', 8, 12), 'WEBP');
+  const status = (route, extra = []) =>
+    request(route, [
+      '--no-fail',
+      '--output',
+      path.join(directory, 'discard-response'),
+      '--write-out',
+      '%{http_code}',
+      ...extra,
+    ]);
+  assert.equal(status(avatarPath), '401');
+  assert.equal(
+    status('/api/account/profile', [
+      ...authenticated,
+      '--request',
+      'PATCH',
+      '--header',
+      'Content-Type: application/json',
+      '--data-binary',
+      JSON.stringify({ bio: 'x'.repeat(16 * 1024) }),
+    ]),
+    '413',
+  );
+  const removed = JSON.parse(
+    request(uploadPath, [
+      ...authenticated,
+      '--form-string',
+      'profile=' +
+        JSON.stringify({
+          displayName: saved.profile.displayName,
+          bio: '',
+          revision: saved.profile.revision,
+          action: 'remove',
+        }),
+    ]),
+  );
+  assert.equal(removed.avatarVersion, null);
+  assert.equal(status(avatarPath + '?v=1', authenticated), '404');
   const checkTurnTls = () =>
     compose(['exec', '-T', 'app', 'node', '--input-type=module'], {
       input: `
@@ -241,7 +335,7 @@ volumes: !reset {}
   phase = 'P-384 TURN TLS';
   checkTurnTls();
   console.log(
-    'PASS: isolated hosted Compose, Certbot executable, tmpfs database, migrations, RSA and P-384 domain HTTPS and TURN TLS identities, forwarding-header replacement, Secure login cookies and private LiveKit control.',
+    'PASS: isolated hosted Compose, Certbot executable, tmpfs database, migrations, RSA and P-384 domain HTTPS and TURN TLS identities, forwarding-header replacement, Secure login cookies, scoped avatar uploads and private LiveKit control.',
   );
 } catch (error) {
   console.error(`Hosted-stack verification failed during ${phase}.`);

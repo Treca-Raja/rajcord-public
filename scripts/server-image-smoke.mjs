@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
+import { avatarFixturePng, avatarFixtureSide } from './avatar-smoke-fixture.mjs';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -243,6 +244,36 @@ try {
     ).status,
     200,
   );
+  const fixtureAvatar = avatarFixturePng();
+  const form = new FormData();
+  form.set(
+    'profile',
+    JSON.stringify({
+      displayName: ownerState.user.displayName,
+      bio: '',
+      revision: 0,
+      action: 'replace',
+      crop: { x: 0, y: 0, size: avatarFixtureSide },
+    }),
+  );
+  form.set('image', new Blob([fixtureAvatar], { type: 'image/png' }), 'fixture.png');
+  const avatarWrite = await fetch(origin + '/api/account/profile/avatar', {
+    method: 'POST',
+    headers: { Cookie: ownerCookie, Origin: headers.Origin, 'x-csrf-token': ownerState.csrfToken },
+    body: form,
+  });
+  assert.equal(avatarWrite.status, 200);
+  const { avatarVersion } = await avatarWrite.json();
+  assert.equal(avatarVersion, 1);
+  const avatar = await fetch(
+    origin + `/api/members/${ownerState.user.id}/avatar?v=${avatarVersion}`,
+    { headers },
+  );
+  assert.equal(avatar.status, 200);
+  assert.equal(avatar.headers.get('content-type'), 'image/webp');
+  const avatarHash = createHash('sha256')
+    .update(Buffer.from(await avatar.arrayBuffer()))
+    .digest('hex');
   const channels = await (await fetch(origin + '/api/voice/channels', { headers })).json();
   const joined = await fetch(origin + '/api/voice/join', {
     method: 'POST',
@@ -413,8 +444,16 @@ try {
     ),
     '1',
   );
+  const restoredAvatar = sql(
+    'tricord_restorecheck',
+    "SELECT encode(a.image, 'hex') FROM profile_avatars a JOIN users u ON u.id=a.user_id WHERE u.username='image_owner'",
+  );
+  assert.equal(
+    createHash('sha256').update(Buffer.from(restoredAvatar, 'hex')).digest('hex'),
+    avatarHash,
+  );
   console.log(
-    'PASS: non-root production image, migrations twice, web assets, database readiness, registration/login, Secure cookies, pending-account denial, private LiveKit control and backup/restore including read progress, replies, pins, reactions, mentions and private alert preferences.',
+    'PASS: non-root production image, migrations twice, web assets, database readiness, registration/login, Secure cookies, pending-account denial, private LiveKit control and backup/restore including read progress, replies, pins, reactions, mentions, private alert preferences and avatar bytes.',
   );
 } catch (error) {
   // Never dump docker inspect/environment output, HTTP cookies or connection strings.

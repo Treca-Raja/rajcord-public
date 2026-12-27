@@ -266,3 +266,21 @@
     transition: none;
   }
 }
+
+.chat-author-profile {
+  display: block;
+  max-width: 100%;
+  padding: 0;
+  font: inherit;
+  text-align: start;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-author-profile:hover {
+  text-decoration: underline;
+}
+.chat-author-profile:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}

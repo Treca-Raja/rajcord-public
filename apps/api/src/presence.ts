@@ -144,7 +144,7 @@ export class PresenceService {
       else next.add(entry.userId);
     }
     const { rows } = await this.pool.query<{ id: string; username: string; display_name: string }>(
-      "SELECT u.id,u.username,u.display_name,EXISTS(SELECT 1 FROM platform WHERE owner_id=u.id) is_owner FROM users u WHERE status='approved' ORDER BY u.id",
+      "SELECT u.id,u.username,u.display_name,u.profile_revision,EXISTS(SELECT 1 FROM platform WHERE owner_id=u.id) is_owner FROM users u WHERE status='approved' ORDER BY u.id",
     );
     if (this.closed) return;
     const eligible = new Set(rows.map((row) => row.id));

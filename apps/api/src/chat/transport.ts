@@ -1,8 +1,13 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Server } from 'socket.io';
-import type { ClientToServerEvents, ServerToClientEvents, Conversation } from '@tricord/shared';
+import {
+  PROFILE_AUTHOR_BATCH_LIMIT,
+  type ClientToServerEvents,
+  type ServerToClientEvents,
+  type Conversation,
+} from '@tricord/shared';
 import { SESSION_COOKIE, identity, approved, equal } from '../auth/service.js';
-import { HttpError, input, uuid } from '../auth/validation.js';
+import { HttpError, input, uuid, requestedAvatarVersion } from '../auth/validation.js';
 import { ChatService } from './service.js';
 import { ChatFeatures } from './features.js';
 import { noticePreferences, registerNotificationPreferences } from './notification-preferences.js';
@@ -250,6 +255,55 @@ export function registerChat(
     async (req) => ({
       message: await service.one(token(req), uuid(req.params.id), uuid(req.params.messageId)),
     }),
+  );
+  const authorRead = {
+    preHandler: guard,
+    config: { rateLimit: limits ? { max: 60, timeWindow: 60000 } : (false as const) },
+  };
+  app.get<{ Params: { id: string; messageId: string } }>(
+    '/api/conversations/:id/messages/:messageId/author-profile',
+    authorRead,
+    async (req) => {
+      const [profile] = await service.messageAuthors(token(req), uuid(req.params.id), [
+        uuid(req.params.messageId),
+      ]);
+      if (!profile) throw new HttpError(404, 'This profile is unavailable.');
+      return { profile };
+    },
+  );
+  app.get<{ Params: { id: string; messageId: string }; Querystring: { v?: string } }>(
+    '/api/conversations/:id/messages/:messageId/author-avatar',
+    { config: { rateLimit: limits ? { max: 120, timeWindow: 60000 } : (false as const) } },
+    async (req, reply) => {
+      const image = await service.authorAvatar(
+        token(req),
+        uuid(req.params.id),
+        uuid(req.params.messageId),
+        requestedAvatarVersion(req.query.v),
+      );
+      return reply.header('Cache-Control', 'private, no-store').type('image/webp').send(image);
+    },
+  );
+  app.post<{ Params: { id: string } }>(
+    '/api/conversations/:id/author-identities',
+    authorRead,
+    async (req) => {
+      const { messageIds } = input(req.body, ['messageIds']);
+      if (
+        !Array.isArray(messageIds) ||
+        !messageIds.length ||
+        messageIds.length > PROFILE_AUTHOR_BATCH_LIMIT
+      )
+        throw new HttpError(400, 'Invalid message list.');
+      const authors = await service.messageAuthors(
+        token(req),
+        uuid(req.params.id),
+        messageIds.map(uuid),
+      );
+      return {
+        authors: authors.map(({ id, username, displayName }) => ({ id, username, displayName })),
+      };
+    },
   );
   app.post<{ Params: { id: string } }>('/api/conversations/:id/messages', mutation, async (req) => {
     const { message, created } = await service.sendResult(

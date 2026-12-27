@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
-import { Avatar } from '@tricord/ui';
+import { ProfileAvatar } from '../shared/profile-avatar';
 import {
   Headphones,
   HeadphoneOff,
@@ -160,11 +160,13 @@ export function VoiceDock({
   voiceSession,
   connected,
   displayName,
+  userId,
   onSettings,
 }: {
   voiceSession: VoiceSessionDock | null;
   connected: boolean;
   displayName: string;
+  userId?: string;
   onSettings: () => void;
 }) {
   return (
@@ -199,7 +201,7 @@ export function VoiceDock({
       )}
       <div className="profile">
         <span className="profile-avatar">
-          <Avatar>{displayName.slice(0, 1)}</Avatar>
+          <ProfileAvatar name={displayName} id={userId} />
           <i className={connected ? 'online' : 'offline'} aria-hidden="true" />
         </span>
         <div className="profile-identity" data-voice-status={voiceSession?.status}>

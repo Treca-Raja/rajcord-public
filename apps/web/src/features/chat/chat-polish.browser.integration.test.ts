@@ -60,7 +60,9 @@ async function mountedFixture(work: (browser: Browser) => Promise<void>) {
           if (id === '/__chat-fixture.js') return '\0chat-fixture';
           if (
             id === '../account' &&
-            (importer?.endsWith('/GifSearch.tsx') || importer?.endsWith('/ChatPanel.tsx'))
+            (importer?.endsWith('/GifSearch.tsx') ||
+              importer?.endsWith('/ChatPanel.tsx') ||
+              importer?.endsWith('/use-historical-authors.ts'))
           )
             return '\0chat-auth';
         },

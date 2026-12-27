@@ -70,6 +70,86 @@ export class AuthService {
   transaction<T>(work: (db: PoolClient) => Promise<T>) {
     return withTransaction(this.pool, work);
   }
+  saveProfile(auth: Identity, displayName: string, edit?: { bio: string; revision: number }) {
+    return this.writeProfile(auth, displayName, edit).then(({ profile }) => profile);
+  }
+  saveAvatarProfile(
+    auth: Identity,
+    edit: { displayName: string; bio: string; revision: number },
+    image: Buffer | null,
+    checkConnected: () => void,
+  ) {
+    return this.writeProfile(auth, edit.displayName, edit, { image, checkConnected });
+  }
+  private writeProfile(
+    auth: Identity,
+    displayName: string,
+    edit?: { bio: string; revision: number },
+    avatar?: { image: Buffer | null; checkConnected: () => void },
+  ) {
+    return withTransaction(
+      this.pool,
+      async (db) => {
+        // Match the user-then-session lock order used by account status changes.
+        const user = (
+          await db.query('SELECT status,profile_revision FROM users WHERE id=$1 FOR UPDATE', [
+            auth.user.id,
+          ])
+        ).rows[0];
+        const session = (
+          await db.query(
+            `SELECT id FROM sessions WHERE id=$1 AND user_id=$2 AND token_hash=$3
+           AND revoked_at IS NULL AND expires_at>clock_timestamp() FOR UPDATE`,
+            [auth.sessionId, auth.user.id, auth.tokenHash],
+          )
+        ).rows[0];
+        if (!session || !user || user.status === 'suspended' || user.status === 'removed')
+          throw new HttpError(401, 'Sign in required.');
+        if (edit && user.status !== 'approved')
+          throw new HttpError(403, 'An approved account is required.');
+        if (edit && user.profile_revision !== edit.revision)
+          throw new HttpError(
+            409,
+            'Your profile changed on another device. Review and save again.',
+          );
+        avatar?.checkConnected();
+        const { rows } = await db.query<{
+          id: string;
+          username: string;
+          displayName: string;
+          bio: string;
+          revision: number;
+        }>(
+          `UPDATE users SET display_name=$1::text,bio=COALESCE($2::text,bio),
+           profile_revision=profile_revision+CASE WHEN $4::boolean OR display_name<>$1::text OR bio<>COALESCE($2::text,bio) THEN 1 ELSE 0 END
+         WHERE id=$3 RETURNING id,username,display_name AS "displayName",bio,profile_revision AS revision`,
+          [displayName, edit?.bio ?? null, auth.user.id, Boolean(avatar)],
+        );
+        const profile = rows[0]!;
+        let avatarVersion: number | null = null;
+        if (avatar) {
+          if (avatar.image) {
+            avatarVersion = profile.revision;
+            await db.query(
+              `INSERT INTO profile_avatars(user_id,version,image) VALUES($1,$2,$3)
+             ON CONFLICT (user_id) DO UPDATE SET version=EXCLUDED.version,image=EXCLUDED.image`,
+              [auth.user.id, avatarVersion, avatar.image],
+            );
+          } else {
+            await db.query('DELETE FROM profile_avatars WHERE user_id=$1', [auth.user.id]);
+          }
+          const active = await db.query(
+            'SELECT id FROM sessions WHERE id=$1 AND expires_at>clock_timestamp()',
+            [auth.sessionId],
+          );
+          if (!active.rowCount) throw new HttpError(401, 'Sign in required.');
+          avatar.checkConnected();
+        }
+        return { profile, avatarVersion };
+      },
+      { lockPlatform: !avatar },
+    );
+  }
   async register(body: Record<string, unknown>) {
     const name = username(body.username),
       displayName = text(body.displayName, 1, 80, 'display name'),
