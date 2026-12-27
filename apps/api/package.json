@@ -26,21 +26,21 @@
     "test:screen:load": "pnpm build && node --env-file-if-exists=.env dist/screen/load-smoke.js"
   },
   "dependencies": {
-    "@fastify/busboy": "3.2.2",
-    "@fastify/cookie": "^11.1.5",
-    "@fastify/cors": "^11.4.1",
+    "@fastify/busboy": "3.2.7",
+    "@fastify/cookie": "^11.1.6",
+    "@fastify/cors": "^11.4.3",
     "@fastify/rate-limit": "^11.2.2",
     "@fastify/static": "^10.1.12",
     "@livekit/protocol": "^1.55.0",
     "@tricord/shared": "workspace:*",
-    "argon2": "^0.45.2",
+    "argon2": "^0.45.3",
     "drizzle-orm": "^0.45.4",
-    "fastify": "^5.12.8",
+    "fastify": "^5.12.10",
     "livekit-server-sdk": "^2.19.3",
     "pg": "^8.16.0",
     "sharp": "0.35.6",
     "socket.io": "^4.8.1",
-    "ws": "^8.23.0"
+    "ws": "^8.23.4"
   },
   "devDependencies": {
     "@types/pg": "^8.15.0",
