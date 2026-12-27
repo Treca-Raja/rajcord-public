@@ -29,7 +29,7 @@
     "@fastify/busboy": "3.2.2",
     "@fastify/cookie": "^11.1.5",
     "@fastify/cors": "^11.4.1",
-    "@fastify/rate-limit": "^11.2.2",
+    "@fastify/rate-limit": "^11.3.1",
     "@fastify/static": "^10.1.12",
     "@livekit/protocol": "^1.55.0",
     "@tricord/shared": "workspace:*",
